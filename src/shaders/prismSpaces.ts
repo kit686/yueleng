@@ -244,8 +244,9 @@ vec3 finishSceneOutput(vec3 col, vec2 p, vec2 uv, float aspect) {
 `;
 
 // ============================================================================
-// SPACE 1: PRISM SINGULARITY 3.1 — Bounding-Sphere Accelerated 3D Optical Crystal
-//          ~6x faster GPU shader + deep obsidian contrast (never flashbangs on Alabaster!)
+// SPACE 1: PRISM SINGULARITY 4.0 — True Dual-Interface Refractive Optical Crystal
+//          + Internal Back-Face Caustics & Beer-Lambert Transmission
+//          + Subpixel-Smooth Analytical 3D Platinum-Glass Orbital Rings
 // ============================================================================
 export const PRISM_SINGULARITY_FRAG = `${SHARED_GLSL_HEADER}
 
@@ -261,75 +262,57 @@ float sdOctahedron(vec3 p, float s) {
   return length(vec3(q.x, q.y - s + k, q.z - k));
 }
 
-float sdTorus(vec3 p, vec2 t) {
-  vec2 q = vec2(length(p.xz) - t.x, p.y);
-  return length(q) - t.y;
+// Smooth 3-tap floor spectrum sampler for silky horizon reflection
+float sampleSpecSoft(float x) {
+  return sampleSpec(x - 0.018) * 0.25 + sampleSpec(x) * 0.50 + sampleSpec(x + 0.018) * 0.25;
 }
 
-// Precomputed per-pixel sculpture parameters to avoid recomputing trig inside raymarch loop!
 struct PrismParams {
   vec3 heroCenter;
   mat2 rotXZ;
   mat2 rotYZ;
-  mat2 ring1XY;
-  mat2 ring1YZ;
-  mat2 ring2XZ;
-  mat2 ring2XY;
   vec3 shard0;
   vec3 shard1;
   vec3 shard2;
   mat2 shardRot;
   float pulse;
   float twist;
-  float ring1R;
-  float ring2R;
 };
 
-vec2 mapPrismFast(vec3 p, PrismParams pr) {
+// Pure central cathedral quartz crystal SDF (sculpted dual-octahedron with crisp diamond bevels)
+float mapCore(vec3 p, PrismParams pr) {
   vec3 rel = p - pr.heroCenter;
-
-  // 1. Sculpted faceted dual-octahedron crystal core
   vec3 q = rel;
   q.xz = pr.rotXZ * q.xz;
   q.yz = pr.rotYZ * q.yz;
+  // Poised architectural cathedral-quartz proportions
+  q.y *= 0.88;
   vec3 qt = q;
   qt.xz = rot2(qt.y * pr.twist) * qt.xz;
-  float oct1 = sdOctahedron(qt, pr.pulse) - 0.016;
+  float oct1 = sdOctahedron(qt, pr.pulse) - 0.012;
   vec3 q2 = qt;
   q2.xz = mat2(0.7071, -0.7071, 0.7071, 0.7071) * q2.xz;
-  float oct2 = sdOctahedron(q2, pr.pulse * 0.96) - 0.016;
-  float core = max(oct1, oct2 * 0.94);
+  float oct2 = sdOctahedron(q2, pr.pulse * 0.965) - 0.012;
+  return max(oct1, oct2 * 0.95);
+}
 
-  // 2. Twin slender astrolabe rings
-  vec3 qr = rel;
-  qr.xy = pr.ring1XY * qr.xy;
-  qr.yz = pr.ring1YZ * qr.yz;
-  float ring = sdTorus(qr, vec2(pr.ring1R, 0.012 + u_treble * 0.008));
+// Combined SDF for central crystal + 3 dark-diamond satellite gems (rings are evaluated analytically!)
+vec2 mapCrystalAndShards(vec3 p, PrismParams pr) {
+  float core = mapCore(p, pr);
+  float d = core;
+  float matId = 1.0;
 
-  vec3 qr2 = rel;
-  qr2.xz = pr.ring2XZ * qr2.xz;
-  qr2.xy = pr.ring2XY * qr2.xy;
-  float ring2 = sdTorus(qr2, vec2(pr.ring2R, 0.0075));
-
-  float d = min(core, ring);
-  float matId = (core < ring) ? 1.0 : 2.0;
-  if (ring2 < d) {
-    d = ring2;
-    matId = 2.0;
-  }
-
-  // 3. 3 tiny jewel crystal satellites (only evaluate cheap dot/SDF using precomputed positions)
   vec3 s0 = p - pr.shard0;
   s0.xz = pr.shardRot * s0.xz;
-  float ds = sdOctahedron(s0, 0.062) - 0.004;
+  float ds = sdOctahedron(s0, 0.042) - 0.003;
 
   vec3 s1 = p - pr.shard1;
   s1.yz = pr.shardRot * s1.yz;
-  ds = min(ds, sdOctahedron(s1, 0.056) - 0.004);
+  ds = min(ds, sdOctahedron(s1, 0.036) - 0.003);
 
   vec3 s2 = p - pr.shard2;
   s2.xy = pr.shardRot * s2.xy;
-  ds = min(ds, sdOctahedron(s2, 0.052) - 0.004);
+  ds = min(ds, sdOctahedron(s2, 0.032) - 0.003);
 
   if (ds < d) {
     d = ds;
@@ -338,128 +321,304 @@ vec2 mapPrismFast(vec3 p, PrismParams pr) {
   return vec2(d, matId);
 }
 
-vec3 calcNormalFast(vec3 p, PrismParams pr) {
-  vec2 e = vec2(0.0022, -0.0022);
+vec3 calcCoreNormal(vec3 p, PrismParams pr, float eps) {
+  vec2 e = vec2(eps, -eps);
   return normalize(
-    e.xyy * mapPrismFast(p + e.xyy, pr).x +
-    e.yyx * mapPrismFast(p + e.yyx, pr).x +
-    e.yxy * mapPrismFast(p + e.yxy, pr).x +
-    e.xxx * mapPrismFast(p + e.xxx, pr).x
+    e.xyy * mapCore(p + e.xyy, pr) +
+    e.yyx * mapCore(p + e.yyx, pr) +
+    e.yxy * mapCore(p + e.yxy, pr) +
+    e.xxx * mapCore(p + e.xxx, pr)
   );
 }
 
-// Lightning-fast analytic obsidian studio environment (0 FBM loops, max 1 cover texture read!)
-vec3 sampleStudioEnvFast(vec3 dir, vec3 pri, vec3 sec, vec3 acc) {
-  float t = u_time * 0.24;
-  float band = 0.5 + 0.5 * sin(dir.x * 3.2 + dir.y * 2.1 + t);
-  vec3 base = mix(vec3(0.012, 0.016, 0.032), pri * 0.78, 0.72);
-  base = mix(base, sec * 0.76, smoothstep(0.25, 0.90, band) * 0.58);
+vec3 calcSceneNormal(vec3 p, PrismParams pr) {
+  vec2 e = vec2(0.0020, -0.0020);
+  return normalize(
+    e.xyy * mapCrystalAndShards(p + e.xyy, pr).x +
+    e.yyx * mapCrystalAndShards(p + e.yyx, pr).x +
+    e.yxy * mapCrystalAndShards(p + e.yxy, pr).x +
+    e.xxx * mapCrystalAndShards(p + e.xxx, pr).x
+  );
+}
+
+// Luxury darkroom watch/jewelry studio environment:
+// Deep velvet negative-fill + slender architectural softbox light bars (NEVER floods flat facets solid white!)
+vec3 sampleCrystalStudioEnv(vec3 dir, vec2 baseUv, vec3 pri, vec3 sec, vec3 acc) {
+  float t = u_time * 0.20;
+  // Smooth continuous darkroom horizon gradient so every flat facet carries a silky tonal sweep
+  float gradY = smoothstep(-0.85, 0.90, dir.y);
+  float sweep = 0.5 + 0.5 * sin(dir.x * 2.4 + dir.y * 1.9 + t);
+  vec3 env = mix(vec3(0.010, 0.013, 0.024), pri * 0.65, 0.68);
+  env = mix(env, sec * 0.68, smoothstep(0.28, 0.92, sweep) * 0.45 * (0.45 + 0.55 * gradY));
 
   if (u_hasCover > 0.5) {
-    vec3 cov = governColor(boostVibrance(sampleCoverFast(dir.xy * 0.46 + 0.5), 1.35), 0.58);
-    base = mix(base, cov * 0.85, 0.55);
+    vec2 envUv = clamp(baseUv + dir.xy * 0.34, 0.03, 0.97);
+    vec3 cov = governColor(boostVibrance(sampleCoverFast(envUv), 1.40), 0.56);
+    env = mix(env, cov * 0.95, 0.66);
   }
 
-  // Crisp focused softbox slits (only tiny pinpoints get bright -> luxurious dark crystal contrast!)
-  float box1 = smoothstep(0.87, 0.992, dot(dir, normalize(vec3(0.55, 0.74, 0.40))));
-  float box2 = smoothstep(0.89, 0.994, dot(dir, normalize(vec3(-0.76, -0.30, 0.58))));
-  float strip = exp(-pow(dir.y - 0.50, 2.0) * 110.0) * smoothstep(0.15, 0.90, dir.z);
+  // Slender architectural studio light strips (watch/crystal photography lighting -> crisp linear glints!)
+  float bar1 = exp(-pow(dir.x * 0.72 - dir.y * 0.68 - 0.34, 2.0) * 165.0) * smoothstep(-0.1, 0.85, dir.z);
+  float bar2 = exp(-pow(dir.x * 0.55 + dir.y * 0.84 + 0.44, 2.0) * 130.0) * smoothstep(-0.2, 0.85, dir.z);
+  float rimSlit = exp(-pow(dir.y - 0.52, 2.0) * 170.0) * smoothstep(0.15, 0.92, dir.z);
+  float pinpoint = pow(max(dot(dir, normalize(vec3(0.58, 0.74, 0.36))), 0.0), 110.0);
 
-  base += vec3(1.45, 1.42, 1.36) * box1;
-  base += mix(acc, vec3(0.45, 0.86, 1.0), 0.55) * box2 * 1.15;
-  base += mix(vec3(0.85), acc, 0.5) * strip * 0.72;
-  return base;
+  env += vec3(1.12, 1.09, 1.05) * bar1 * 0.78;
+  env += mix(acc, vec3(0.62, 0.90, 1.0), 0.52) * bar2 * 0.68;
+  env += mix(vec3(0.95, 0.94, 0.98), acc, 0.35) * rimSlit * 0.52;
+  env += vec3(1.25, 1.22, 1.18) * pinpoint * 0.75;
+  return env;
+}
+
+// Physically-refracted background scene lookup so the real fluid album cover magnifies & bends THROUGH the crystal!
+vec3 sampleRefractedBackdrop(vec2 uv, vec3 rd, vec3 rdOut, vec3 pri, vec3 sec, vec3 acc, float t) {
+  vec2 offset = (rdOut.xy - rd.xy) * 0.46;
+  vec2 rUv = clamp(uv + offset, 0.02, 0.98);
+  vec3 throughBg = sampleCrystalStudioEnv(rdOut, uv, pri, sec, acc) * 0.68;
+  if (u_hasCover > 0.5) {
+    vec3 cov = sampleFluidCoverMesh(rUv, t * 0.34);
+    vec3 sharpCov = governColor(boostVibrance(sampleCoverFast(rUv), 1.44), 0.64);
+    vec3 refractedCov = mix(cov, sharpCov, 0.56);
+    // Keep studio light bars glinting on top of the refracted album cover!
+    throughBg = mix(throughBg, refractedCov * 1.12, 0.62) + throughBg * 0.42;
+  }
+  return throughBg;
+}
+
+// Smooth single-channel physical exit-ray evaluation (C∞ smooth Fresnel blend prevents blocky TIR jumps!)
+vec3 traceExitChannel(
+  vec3 rdIn,
+  vec3 N2,
+  float eta,
+  vec2 uv,
+  vec3 rd,
+  vec3 pri,
+  vec3 sec,
+  vec3 acc,
+  float t
+) {
+  vec3 reflIn = reflect(rdIn, N2);
+  vec3 internalRefl = sampleCrystalStudioEnv(reflIn, uv, pri, sec, acc);
+
+  float cosIn = clamp(dot(-rdIn, N2), 0.0, 1.0);
+  // Smooth critical-angle approach factor for optical quartz (sin theta_c = 1/eta ≈ 0.65 -> cos_c ≈ 0.76)
+  float cosCrit = sqrt(max(1.0 - 1.0 / (eta * eta), 0.001));
+  float backFresnel = 0.06 + 0.94 * pow(1.0 - smoothstep(cosCrit * 0.96, 1.0, cosIn), 2.2);
+
+  vec3 rdOut = refract(rdIn, N2, eta);
+  if (dot(rdOut, rdOut) < 0.001) {
+    return internalRefl;
+  }
+  vec3 trans = sampleRefractedBackdrop(uv, rd, rdOut, pri, sec, acc, t);
+  return mix(trans, internalRefl, clamp(backFresnel, 0.06, 0.96));
+}
+
+// Subpixel-smooth analytical 3D optical platinum-glass orbital ring (ZERO jagged aliasing, exact depth!)
+struct RingEval {
+  vec3 light;
+  float depth;
+  float alpha;
+};
+
+RingEval evalAnalyticalRing(
+  vec3 ro,
+  vec3 rd,
+  vec3 center,
+  vec3 U,
+  vec3 V,
+  vec3 N,
+  float R,
+  float coreW,
+  float speed,
+  float phaseSeed,
+  vec3 sec,
+  vec3 acc,
+  float t
+) {
+  RingEval outR;
+  outR.light = vec3(0.0);
+  outR.depth = 999.0;
+  outR.alpha = 0.0;
+
+  float denom = dot(rd, N);
+  vec3 q;
+  if (abs(denom) > 0.06) {
+    float tPlane = dot(center - ro, N) / denom;
+    if (tPlane <= 0.05) return outR;
+    q = (ro + rd * tPlane) - center;
+  } else {
+    float tC = dot(center - ro, rd);
+    vec3 qRaw = (ro + rd * tC) - center;
+    q = qRaw - N * dot(qRaw, N);
+  }
+
+  float qLen = length(q);
+  if (qLen < 0.001) return outR;
+
+  vec3 qDir = q / qLen;
+  vec3 pCircle = center + qDir * R;
+  vec3 toP = pCircle - ro;
+  float tRing = dot(toP, rd);
+  if (tRing <= 0.1) return outR;
+
+  float dTube = length(toP - rd * tRing);
+  if (dTube > 0.12) return outR;
+
+  // Pixel-footprint aware width guarantees razor-smooth subpixel AA at every angle
+  float pxWorld = tRing / (1.72 * max(u_res.y, 1.0));
+  float w = max(coreW, pxWorld * 1.55);
+  float disp = w * (0.58 + u_beat * 0.45);
+
+  // Subtle RGB prismatic optical fringe on the slender glass-platinum orbit
+  float coreR = exp(-pow((dTube - disp) / w, 2.0));
+  float coreG = exp(-pow( dTube         / w, 2.0));
+  float coreB = exp(-pow((dTube + disp) / w, 2.0));
+  vec3 dispCore = vec3(coreR, coreG, coreB);
+
+  float aura = exp(-pow(dTube / (w * 6.5), 2.0));
+
+  // Angular coordinate around the 3D circle for traveling light comets & anisotropic speculars
+  float ang = atan(dot(qDir, V), dot(qDir, U));
+  float comet1 = pow(0.5 + 0.5 * cos(ang - t * speed + phaseSeed), 14.0);
+  float comet2 = pow(0.5 + 0.5 * cos(ang + PI - t * speed * 0.85 + phaseSeed), 18.0);
+  float audioRipple = 0.72 + 0.28 * sin(ang * 6.0 - t * 2.2) * (0.35 + u_treble * 0.85);
+
+  // Natural 3D front-vs-back atmospheric perspective depth cue
+  float tCenter = length(center - ro);
+  float depthCue = clamp(1.12 - (tRing - tCenter) * 0.48, 0.26, 1.24);
+
+  // Subtle metallic grazing highlight where tangent aligns with overhead studio key light
+  vec3 tangent = normalize(cross(N, qDir) + vec3(1e-5));
+  float aniso = pow(1.0 - abs(dot(tangent, normalize(vec3(0.45, 0.75, 0.48)))), 4.0);
+
+  vec3 ringTint = mix(sec * 0.90, mix(acc, vec3(1.18, 1.15, 1.12), 0.52), 0.55 + aniso * 0.35);
+  vec3 cometCol = mix(acc, vec3(1.32, 1.28, 1.24), 0.62);
+
+  vec3 colRing = dispCore * ringTint * (0.46 + aniso * 0.42) * audioRipple
+               + ringTint * aura * (0.14 + u_bloom * 0.08)
+               + cometCol * (coreG * 0.95 + aura * 0.42) * (comet1 + comet2 * 0.72) * (0.65 + u_beat * 0.65 + u_treble * 0.45);
+
+  outR.light = colRing * depthCue;
+  outR.depth = tRing;
+  outR.alpha = clamp(coreG * 0.82 * depthCue, 0.0, 0.88);
+  return outR;
 }
 
 void main() {
   vec2 uv = v_uv;
   float aspect = u_res.x / max(u_res.y, 1.0);
   vec2 p = (uv - 0.5) * vec2(aspect, 1.0);
-  float t = u_time * 0.34 + u_seed * 3.1;
+  float t = u_time * 0.32 + u_seed * 3.1;
 
-  // Strictly luminance-governed gallery palette so even ALABASTER + 148 BPM stays velvety dark & crisp!
   vec3 pri = governColor(u_primary, 0.16);
-  vec3 sec = governColor(u_secondary, 0.42);
-  vec3 acc = governColor(u_accent, 0.72);
+  vec3 sec = governColor(u_secondary, 0.44);
+  vec3 acc = governColor(u_accent, 0.74);
 
-  float heroX = mix(0.54, 0.0, u_centerMix);
-  vec2 heroScreen = vec2(mix(0.23 * aspect, 0.0, u_centerMix), 0.0);
+  // Clean right-side editorial showcase (never invades left-side lyrics!) or centered hero in zen/empty mode
+  float heroX = mix(0.62, 0.0, u_centerMix);
+  vec2 heroScreen = vec2(mix(0.26 * aspect, 0.0, u_centerMix), 0.02);
 
-  // 1. Deep Obsidian Optical Chamber Backdrop (governed max luminance <= 0.22!)
-  float nBg = fbm(p * 1.15 + vec2(t * 0.20, -t * 0.15));
-  vec3 bg = mix(vec3(0.012, 0.014, 0.024), pri * 0.72, 0.75);
-  bg = mix(bg, sec * (0.28 + u_bloom * 0.14), smoothstep(0.26, 0.92, nBg) * 0.44);
+  // 1. Deep Obsidian Darkroom × Full-Resolution Fluid Album Cover Backdrop
+  float nBg = fbm(p * 1.15 + vec2(t * 0.18, -t * 0.14));
+  vec3 bg = mix(vec3(0.012, 0.014, 0.024), pri * 0.74, 0.76);
+  bg = mix(bg, sec * (0.28 + u_bloom * 0.14), smoothstep(0.25, 0.92, nBg) * 0.42);
 
   if (u_hasCover > 0.5) {
-    vec3 covBg = sampleFluidCoverMesh(uv, u_time * 0.36);
-    bg = mix(bg, covBg * 0.24, 0.36);
+    vec3 covBg = sampleFluidCoverMesh(uv, u_time * 0.34);
+    bg = mix(bg, covBg * 0.28, 0.42);
   }
 
-  float caust = opticalCaustics(p * 1.72 + (u_mouse - 0.5) * 0.20, u_time * 0.48);
-  float caustMask = exp(-dot(p - heroScreen, p - heroScreen) * 1.05);
-  bg += mix(sec, acc, 0.52) * caust * caustMask * (0.065 + u_bass * 0.09 + u_beat * 0.10);
-
-  // Restrained radial volumetric light beams behind the crystal
+  // Real physical optical caustics & subtle spectral prism dispersion beams cast by the crystal onto the chamber!
   vec2 rayD = p - heroScreen;
   float rayAng = atan(rayD.y, rayD.x);
   float rayDist = length(rayD);
-  float rayPat = pow(max(0.0, sin(rayAng * 7.0 + t * 0.45) * 0.5 + 0.5), 4.0) * 0.55
-               + pow(max(0.0, cos(rayAng * 13.0 - t * 0.60) * 0.5 + 0.5), 6.0) * 0.45;
-  float godRays = rayPat * exp(-rayDist * 2.25) * smoothstep(0.10, 0.36, rayDist);
-  bg += mix(sec, acc, 0.55) * godRays * (0.085 + u_bloom * 0.10 + u_beat * 0.14);
-  bg = governColor(bg, 0.22);
+  float caust = opticalCaustics(p * 1.68 + (u_mouse - 0.5) * 0.18, u_time * 0.46);
+  float caustMask = exp(-rayDist * rayDist * 1.15);
+  bg += mix(sec, acc, 0.52) * caust * caustMask * (0.075 + u_bass * 0.10 + u_beat * 0.11);
 
-  // 2. Bounding-Sphere Accelerated 3D Raymarching (skips empty outer pixels in 0 iterations!)
-  vec3 ro = vec3(0.0, 0.0, 4.10);
+  // Subtle dispersed spectral light rays fanning out from crystal facets (grounds crystal into the space!)
+  float fanR = pow(max(0.0, sin(rayAng * 5.0 + t * 0.36 + 0.08) * 0.5 + 0.5), 6.0);
+  float fanG = pow(max(0.0, sin(rayAng * 5.0 + t * 0.36       ) * 0.5 + 0.5), 6.0);
+  float fanB = pow(max(0.0, sin(rayAng * 5.0 + t * 0.36 - 0.08) * 0.5 + 0.5), 6.0);
+  float fanMask = exp(-rayDist * 2.15) * smoothstep(0.14, 0.42, rayDist);
+  vec3 spectralFan = mix(mix(sec, acc, 0.5), vec3(fanR, fanG, fanB), 0.48) * vec3(fanR, fanG, fanB);
+  bg += spectralFan * fanMask * (0.10 + u_bloom * 0.10 + u_beat * 0.14);
+
+  // Gentle velvet reading pocket on the left editorial side so lyrics stay effortlessly legible
+  float leftPocket = (1.0 - u_centerMix) * exp(-pow((uv.x - 0.28) * 2.1, 2.0)) * exp(-pow((uv.y - 0.52) * 1.6, 2.0));
+  bg *= mix(1.0, 0.72, leftPocket);
+  bg = governColor(bg, 0.25);
+
+  // 2. Camera & Precomputed Crystal Rig
+  vec3 ro = vec3(0.0, 0.0, 4.15);
   vec3 rd = normalize(vec3(p, -1.72));
-  vec3 heroCenter = vec3(heroX, 0.025 * sin(t * 1.15), 0.0);
+  vec3 heroCenter = vec3(heroX, 0.04 + 0.022 * sin(t * 1.10), 0.0);
 
+  vec2 mOff = (u_mouse - 0.5) * 1.10;
+  PrismParams pr;
+  pr.heroCenter = heroCenter;
+  pr.rotXZ = rot2(t * 0.44 + mOff.x * 0.85);
+  pr.rotYZ = rot2(0.22 * sin(t * 0.38) - mOff.y * 0.68);
+  pr.shardRot = rot2(t * 1.15);
+  pr.pulse = 0.63 + u_bass * 0.08 + u_beat * 0.06;
+  pr.twist = 0.24 + u_mid * 0.36 + sin(t * 0.68) * 0.12;
+
+  // Compact jewel satellites orbiting gracefully close to the crystal (never invading left lyrics!)
+  float a0 = t * 0.58;
+  float a1 = t * 0.76 + 2.094;
+  float a2 = t * 0.94 + 4.188;
+  pr.shard0 = heroCenter + vec3(cos(a0) * 0.76, sin(a0 * 1.3) * 0.32, sin(a0) * 0.56);
+  pr.shard1 = heroCenter + vec3(cos(a1) * 0.86, sin(a1 * 1.3 + 1.0) * 0.32, sin(a1) * 0.62);
+  pr.shard2 = heroCenter + vec3(cos(a2) * 0.92, sin(a2 * 1.3 + 2.0) * 0.30, sin(a2) * 0.66);
+
+  // Precompute orthonormal bases for the two compact, slender analytical 3D optical rings
+  vec3 r1N = normalize(vec3(
+    sin(0.55 + mOff.x * 0.32) * cos(t * 0.18),
+    cos(1.06 - mOff.y * 0.32),
+    sin(1.06 - mOff.y * 0.32) * 0.68
+  ));
+  vec3 r1U = normalize(cross(abs(r1N.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), r1N));
+  vec3 r1V = cross(r1N, r1U);
+
+  vec3 r2N = normalize(vec3(
+    -cos(0.68 - mOff.x * 0.24) * 0.75,
+    sin(0.76 + mOff.y * 0.26),
+    cos(0.76 + mOff.y * 0.26) * 0.72
+  ));
+  vec3 r2U = normalize(cross(abs(r2N.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), r2N));
+  vec3 r2V = cross(r2N, r2U);
+
+  float ring1R = 0.82 + u_bass * 0.042;
+  float ring2R = 0.96 + u_mid * 0.038;
+  RingEval ring1 = evalAnalyticalRing(ro, rd, heroCenter, r1U, r1V, r1N, ring1R, 0.0044, 1.15, 0.4, sec, acc, t);
+  RingEval ring2 = evalAnalyticalRing(ro, rd, heroCenter, r2U, r2V, r2N, ring2R, 0.0030, -0.88, 2.5, sec, acc, t);
+
+  // 3. Bounding-Sphere Accelerated Dual-Interface Crystal Raymarch
   vec3 oc = ro - heroCenter;
   float b = dot(oc, rd);
-  float boundR = 1.44;
+  float boundR = 1.12;
   float c = dot(oc, oc) - boundR * boundR;
   float disc = b * b - c;
 
   vec3 col = bg;
+  float crystalDepth = 999.0;
+  vec3 crystalTrans = vec3(1.0);
 
   if (disc > 0.0) {
     float sq = sqrt(disc);
     float tStart = max(0.0, -b - sq);
     float tEnd = -b + sq;
 
-    // Precompute trig matrices & satellite positions ONCE per ray that intersects bounding sphere!
-    vec2 mOff = (u_mouse - 0.5) * 1.15;
-    PrismParams pr;
-    pr.heroCenter = heroCenter;
-    pr.rotXZ = rot2(t * 0.48 + mOff.x * 0.90);
-    pr.rotYZ = rot2(0.24 * sin(t * 0.40) - mOff.y * 0.72);
-    pr.ring1XY = rot2(0.56 + sin(t * 0.42) * 0.15 + mOff.x * 0.40);
-    pr.ring1YZ = rot2(1.14 + t * 0.22 - mOff.y * 0.42);
-    pr.ring2XZ = rot2(-t * 0.30 + mOff.x * 0.26);
-    pr.ring2XY = rot2(-0.78 + mOff.y * 0.28);
-    pr.shardRot = rot2(t * 1.25);
-    pr.pulse = 0.74 + u_bass * 0.12 + u_beat * 0.09;
-    pr.twist = 0.34 + u_mid * 0.54 + sin(t * 0.75) * 0.16;
-    pr.ring1R = 1.04 + u_bass * 0.07;
-    pr.ring2R = 1.24 + u_mid * 0.06;
-
-    float a0 = t * 0.65;
-    float a1 = t * 0.85 + 2.094;
-    float a2 = t * 1.05 + 4.188;
-    pr.shard0 = heroCenter + vec3(cos(a0) * 1.02, sin(a0 * 1.4) * 0.44, sin(a0) * 0.76);
-    pr.shard1 = heroCenter + vec3(cos(a1) * 1.14, sin(a1 * 1.4 + 1.0) * 0.44, sin(a1) * 0.82);
-    pr.shard2 = heroCenter + vec3(cos(a2) * 1.22, sin(a2 * 1.4 + 2.0) * 0.42, sin(a2) * 0.86);
-
     float td = tStart;
     float minD = 99.0;
     float matHit = 0.0;
     bool hit = false;
 
-    for (int i = 0; i < 30; i++) {
+    for (int i = 0; i < 28; i++) {
       vec3 pos = ro + rd * td;
-      vec2 res = mapPrismFast(pos, pr);
+      vec2 res = mapCrystalAndShards(pos, pr);
       minD = min(minD, res.x);
-      if (res.x < 0.0028) {
+      if (res.x < 0.0020) {
         hit = true;
         matHit = res.y;
         break;
@@ -468,65 +627,142 @@ void main() {
       if (td > tEnd) break;
     }
 
-    // Feather aura smoothly to zero at bounding sphere rim so no subtle circle seam ever appears
-    float boundFade = smoothstep(0.0, 0.55, disc);
-    float crystalAura = exp(-minD * 6.2) * boundFade;
-    col += mix(sec, acc, 0.54) * crystalAura * (0.14 + u_bloom * 0.12 + u_beat * 0.16);
+    // Soft atmospheric crystal aura seamlessly feathered to zero at bounding sphere rim
+    float boundFade = smoothstep(0.0, 0.48, disc);
+    float crystalAura = exp(-minD * 7.8) * boundFade;
+    col += mix(sec, acc, 0.55) * crystalAura * (0.10 + u_bloom * 0.09 + u_beat * 0.12);
+
+    // Subpixel edge anti-alias rim kiss for near-miss grazing rays
+    float pxNear = max(tStart, 2.8) / (1.72 * max(u_res.y, 1.0));
+    float aaGlow = smoothstep(pxNear * 2.8, 0.0, minD) * boundFade;
 
     if (hit) {
+      crystalDepth = td;
       vec3 hitPos = ro + rd * td;
-      vec3 N = calcNormalFast(hitPos, pr);
-      float ndotv = max(dot(N, -rd), 0.0);
-      float fresnel = pow(1.0 - ndotv, 3.6);
+      vec3 N1 = matHit < 2.0 ? calcCoreNormal(hitPos, pr, 0.0020) : calcSceneNormal(hitPos, pr);
+      float ndotv = clamp(dot(N1, -rd), 0.0, 1.0);
+      // Physical optical quartz Schlick Fresnel (IOR ~ 1.54)
+      float fresnel = 0.055 + 0.945 * pow(1.0 - ndotv, 4.2);
 
-      // Fast Physical RGB Chromatic Dispersion (reuses single analytic studio env!)
-      float disp = 0.065 + u_mid * 0.045 + u_beat * 0.045;
-      vec3 refrG = refract(rd, N, 0.68);
-      vec3 envR = sampleStudioEnvFast(refract(rd, N, 0.68 - disp), pri, sec, acc);
-      vec3 envG = sampleStudioEnvFast(refrG, pri, sec, acc);
-      vec3 envB = sampleStudioEnvFast(refract(rd, N, 0.68 + disp), pri, sec, acc);
-      vec3 refracted = vec3(envR.r, envG.g, envB.b);
-
-      // Deep Smoked Obsidian-Crystal Absorption (prevents washed-out white crystal on Alabaster!)
-      vec3 glassAbsorb = mix(vec3(0.14, 0.18, 0.28), mix(sec, acc, 0.30), 0.52);
-      refracted *= mix(glassAbsorb, vec3(0.88), fresnel * 0.58);
-
-      vec3 reflected = sampleStudioEnvFast(reflect(rd, N), pri, sec, acc);
-
-      // Cursor-steered razor-sharp diamond speculars
-      vec3 lightDir1 = normalize(vec3((u_mouse.x - 0.5) * 2.6 + 0.62, (u_mouse.y - 0.5) * 2.0 + 0.88, 1.35));
-      vec3 lightDir2 = normalize(vec3(-0.85, -0.55, 0.90));
-      float spec1 = pow(max(dot(N, normalize(lightDir1 - rd)), 0.0), 110.0);
-      float spec2 = pow(max(dot(N, normalize(lightDir2 - rd)), 0.0), 48.0);
-      float rimFire = pow(1.0 - ndotv, 4.6);
-
-      // Iridescent prism edge dispersion fire
-      vec3 rainbow = 0.50 + 0.50 * cos(vec3(0.0, 2.09, 4.18) + ndotv * 7.5 + u_time * 0.8);
-
-      vec3 crystalCol = mix(refracted, reflected * 0.82, clamp(fresnel * 0.82 + 0.06, 0.0, 0.90));
-      crystalCol += mix(sec, acc, 0.5) * rimFire * (0.48 + u_bloom * 0.26);
-      crystalCol += rainbow * rimFire * (0.48 + u_treble * 0.45 + u_beat * 0.35);
-      crystalCol += vec3(1.38, 1.35, 1.30) * spec1 * (0.95 + u_treble * 0.45);
-      crystalCol += mix(acc, vec3(0.55, 0.90, 1.0), 0.55) * spec2 * 0.62;
-
-      if (matHit > 1.5 && matHit < 2.5) {
-        crystalCol = mix(sec * 0.62, mix(acc, vec3(1.15, 1.12, 1.08), 0.42), 0.48 + fresnel * 0.42);
-      } else if (matHit >= 2.5) {
-        crystalCol = crystalCol * 0.68 + rainbow * rimFire * 1.05 + vec3(1.25) * spec1;
+      // Diamond-cut facet ridge curvature (illuminates razor-crisp geometric cut edges!)
+      float facetEdge = 0.0;
+      if (matHit < 2.0) {
+        vec3 Nwide = calcCoreNormal(hitPos, pr, 0.015);
+        facetEdge = smoothstep(0.05, 0.40, length(N1 - Nwide));
+      } else {
+        facetEdge = pow(1.0 - ndotv, 2.4) * 0.90;
       }
 
-      col = mix(col, crystalCol, 0.98);
+      // Clean 18-step internal trace with ZERO overshoot to find exact back-face exit & thickness!
+      float disp = 0.042 + u_mid * 0.032 + u_beat * 0.030;
+      vec3 rdIn = refract(rd, N1, 1.0 / 1.54);
+      if (dot(rdIn, rdIn) < 0.001) rdIn = rd;
+
+      float thickness = 0.36;
+      vec3 N2 = -N1;
+      float backEdge = 0.0;
+      if (matHit < 2.0) {
+        vec3 pIn = hitPos - N1 * 0.014;
+        float tIn = 0.035;
+        for (int j = 0; j < 18; j++) {
+          float dIn = -mapCore(pIn + rdIn * tIn, pr);
+          if (dIn < 0.0025) break;
+          tIn += max(dIn * 0.85, 0.003);
+          if (tIn > 1.65) break;
+        }
+        vec3 exitPos = pIn + rdIn * tIn;
+        thickness = clamp(tIn, 0.05, 1.45);
+        N2 = -calcCoreNormal(exitPos, pr, 0.0030);
+        // Back-face cut ridge visible refracted INSIDE the translucent crystal!
+        vec3 N2wide = -calcCoreNormal(exitPos, pr, 0.018);
+        backEdge = smoothstep(0.08, 0.46, length(N2 - N2wide));
+      } else {
+        thickness = 0.14;
+      }
+
+      // C∞ smooth per-channel RGB dispersion through back facets (zero blocky TIR jumps!)
+      vec3 cR = traceExitChannel(rdIn, N2, 1.48 - disp, uv, rd, pri, sec, acc, u_time);
+      vec3 cG = traceExitChannel(rdIn, N2, 1.54,        uv, rd, pri, sec, acc, u_time);
+      vec3 cB = traceExitChannel(rdIn, N2, 1.60 + disp, uv, rd, pri, sec, acc, u_time);
+      vec3 refracted = vec3(cR.r, cG.g, cB.b);
+
+      // Physical Beer-Lambert smoked-quartz transmission: clear luminous thin facets, deep jewel heart!
+      vec3 jewelTint = mix(vec3(0.56, 0.68, 0.84), governColor(boostVibrance(mix(sec, acc, 0.42), 1.32), 0.78) + 0.12, 0.50);
+      vec3 absorbSigma = (1.0 - clamp(jewelTint, 0.20, 0.90)) * 1.95;
+      crystalTrans = exp(-thickness * absorbSigma);
+      refracted *= mix(crystalTrans, vec3(0.95), 0.14);
+
+      // Subtle architectural internal back-ridge refraction gleam (shows real 3D hollow/solid crystal geometry inside!)
+      vec3 prismSpectrum = 0.52 + 0.48 * cos(vec3(0.0, 2.094, 4.188) + ndotv * 5.8 + thickness * 3.6 + u_time * 0.55);
+      vec3 backRidgeGlow = mix(mix(sec, acc, 0.6), prismSpectrum, 0.42) * backEdge * mix(crystalTrans, vec3(1.0), 0.35) * (0.28 + u_treble * 0.24 + u_beat * 0.20);
+
+      // Subtle living liquid-light core heart deep inside the crystal
+      float innerCore = exp(-pow(thickness - 0.78, 2.0) * 5.0) * (0.10 + u_bass * 0.14 + u_bloom * 0.10);
+      refracted += mix(sec, acc, 0.58) * innerCore + backRidgeGlow;
+
+      // Front-surface architectural studio reflection + finite-distance glass speculars (Fresnel-weighted!)
+      // Using finite-distance studio lamps + Fresnel weighting prevents flat front facets from ever flashing solid white paper!
+      vec3 reflDir = normalize(reflect(rd, N1) + (hitPos - heroCenter) * 0.22);
+      vec3 reflected = sampleCrystalStudioEnv(reflDir, uv, pri, sec, acc);
+
+      vec3 lampPos1 = heroCenter + vec3(mOff.x * 2.2 + 1.35, mOff.y * 1.8 + 1.55, 2.15);
+      vec3 lampPos2 = heroCenter + vec3(-1.85, -1.05, 1.75);
+      vec3 lightDir1 = normalize(lampPos1 - hitPos);
+      vec3 lightDir2 = normalize(lampPos2 - hitPos);
+      float spec1 = pow(max(dot(N1, normalize(lightDir1 - rd)), 0.0), 180.0);
+      float spec2 = pow(max(dot(N1, normalize(lightDir2 - rd)), 0.0), 64.0);
+      float rimFire = pow(1.0 - ndotv, 4.4);
+      // Real glass reflects only ~4.5% head-on and blazes at grazing angles & beveled edges
+      float glassSpecWeight = mix(0.18, 1.0, clamp(fresnel * 1.45 + facetEdge * 0.85, 0.0, 1.0));
+
+      vec3 crystalCol = mix(refracted, reflected * 0.88, clamp(fresnel * 0.78 + 0.04, 0.0, 0.84));
+
+      // Restrained, surgical luxury prism dispersion strictly on cut bevel edges & grazing rim (NEVER soap-bubble wash!)
+      vec3 bevelCol = mix(vec3(1.16, 1.14, 1.12), prismSpectrum, 0.42);
+      crystalCol += bevelCol * facetEdge * (0.40 + u_treble * 0.28 + u_beat * 0.24);
+      crystalCol += mix(sec, acc, 0.55) * rimFire * (0.34 + u_bloom * 0.20);
+      crystalCol += prismSpectrum * rimFire * (0.22 + u_treble * 0.24 + u_beat * 0.22);
+      crystalCol += vec3(1.36, 1.33, 1.28) * spec1 * glassSpecWeight * (0.88 + u_treble * 0.42);
+      crystalCol += mix(acc, vec3(0.62, 0.92, 1.0), 0.48) * spec2 * glassSpecWeight * 0.48;
+
+      if (matHit >= 2.5) {
+        // Exquisite dark obsidian-diamond satellite jewels with sharp silver-prism bevel fire (not matte gray!)
+        vec3 gemBody = mix(vec3(0.03, 0.04, 0.07), refracted * 0.55 + reflected * 0.65, 0.68);
+        crystalCol = gemBody
+                   + bevelCol * facetEdge * 0.62
+                   + mix(acc, prismSpectrum, 0.45) * rimFire * 0.75
+                   + vec3(1.45, 1.42, 1.38) * spec1 * 1.15;
+      }
+
+      // Smooth outer silhouette blend eliminates any jagged pasted-on cutout edge!
+      float silBlend = smoothstep(0.0, 0.06, ndotv);
+      col = mix(col + mix(acc, vec3(1.0), 0.35) * 0.16, crystalCol, mix(0.72, 0.98, silBlend));
+    } else if (aaGlow > 0.005) {
+      col += mix(acc, vec3(1.15, 1.12, 1.08), 0.42) * aaGlow * 0.24;
     }
   }
 
-  // 3. Lower Horizon Fine Silk Acoustic Ribbon
-  float specV = sampleSpec(uv.x);
-  float horizonY = 0.165 + specV * (0.088 + u_bass * 0.045) + sin(uv.x * 11.0 + u_time * 1.2) * 0.006;
-  float dRibbon = abs(uv.y - horizonY);
+  // 4. Composite Analytical 3D Orbital Rings with True Crystal Front/Back Depth Occlusion!
+  float r1Vis = ring1.depth < crystalDepth ? 1.0 : 0.26;
+  float r2Vis = ring2.depth < crystalDepth ? 1.0 : 0.26;
+  vec3 r1Col = ring1.depth < crystalDepth ? ring1.light : ring1.light * mix(crystalTrans, vec3(1.0), 0.35);
+  vec3 r2Col = ring2.depth < crystalDepth ? ring2.light : ring2.light * mix(crystalTrans, vec3(1.0), 0.35);
+  col += r1Col * r1Vis + r2Col * r2Vis;
+
+  // 5. Lower Gallery-Floor Silky Prismatic Acoustic Reflection Horizon
+  float specV = sampleSpecSoft(uv.x);
+  float horizonY = 0.162 + specV * (0.072 + u_bass * 0.036) + sin(uv.x * 7.5 + u_time * 1.05) * 0.005;
+  float dRib = uv.y - horizonY;
   float edgeFade = smoothstep(0.0, 0.14, uv.x) * smoothstep(1.0, 0.86, uv.x);
-  float silkCore = exp(-(dRibbon * dRibbon) / 0.000009) * 0.95;
-  float silkMist = exp(-(dRibbon * dRibbon) / 0.00050) * 0.18;
-  col += mix(acc, vec3(1.15, 1.12, 1.08), 0.45) * (silkCore + silkMist) * edgeFade * (0.30 + specV * 0.68 + u_bloom * 0.22);
+  float ribDisp = 0.0018 * (0.55 + specV + u_beat * 0.4);
+  vec3 silkCore = vec3(
+    exp(-pow((dRib - ribDisp) / 0.0024, 2.0)),
+    exp(-pow( dRib            / 0.0022, 2.0)),
+    exp(-pow((dRib + ribDisp) / 0.0024, 2.0))
+  );
+  float silkMist = exp(-pow(dRib / 0.022, 2.0)) * 0.20;
+  vec3 silkTint = mix(acc, vec3(1.16, 1.13, 1.09), 0.42);
+  col += (silkCore * silkTint * 0.72 + mix(sec, acc, 0.55) * silkMist) * edgeFade * (0.28 + specV * 0.65 + u_bloom * 0.20);
 
   col += evalRipples(uv, aspect);
   outColor = vec4(finishSceneOutput(col, p, uv, aspect), 1.0);

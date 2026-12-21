@@ -13,7 +13,7 @@ import {
 import type { AudioTelemetry } from "../types/lume";
 
 // Bump whenever GL pipeline changes so HMR cleanly recovers from any lost/stale WebGL2 canvas
-const ENGINE_REV = 7;
+const ENGINE_REV = 8;
 
 export interface PrismCanvasHandle {
   triggerRipple: (clientX: number, clientY: number) => void;
@@ -468,7 +468,7 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
 
       const syncCanvasSize = () => {
         const isRaymarch = spaceRef.current === "prism";
-        const dprCap = isRaymarch ? 0.95 : 1.15;
+        const dprCap = isRaymarch ? 1.15 : 1.15;
         const dpr = Math.min(window.devicePixelRatio || 1, dprCap);
         const w = Math.max(2, Math.floor(canvas.clientWidth * dpr));
         const h = Math.max(2, Math.floor(canvas.clientHeight * dpr));
