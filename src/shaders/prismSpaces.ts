@@ -1169,58 +1169,110 @@ void main() {
 `;
 
 // ============================================================================
-// SPACE 4: KINETIC MONOLITH 3.1 — Swirling Fluid Cover Mesh behind Fluted Glass
+// SPACE 4: KINETIC MONOLITH 5.0 — Architectural Fluted Crystal Glass Wall
+//          True Cylindrical Lens Refraction × Edge Prism Dispersion × Acoustic Skylight Sweep
 // ============================================================================
 export const KINETIC_MONOLITH_FRAG = `${SHARED_GLSL_HEADER}
+
+float sampleFluteSpec(float x) {
+  return sampleSpec(x - 0.020) * 0.25 + sampleSpec(x) * 0.50 + sampleSpec(x + 0.020) * 0.25;
+}
 
 void main() {
   vec2 uv = v_uv;
   float aspect = u_res.x / max(u_res.y, 1.0);
   vec2 p = (uv - 0.5) * vec2(aspect, 1.0);
-  float t = u_time * 0.26 + u_seed * 5.0;
+  vec2 mOff = u_mouse - 0.5;
+  float t = u_time * 0.24 + u_seed * 5.0;
 
   vec3 pri = governColor(u_primary, 0.18);
-  vec3 sec = governColor(u_secondary, 0.44);
-  vec3 acc = governColor(u_accent, 0.74);
+  vec3 sec = governColor(u_secondary, 0.46);
+  vec3 acc = governColor(u_accent, 0.76);
 
-  float ribCount = clamp(floor(u_res.x / 32.0), 24.0, 48.0);
-  float curvedX = uv.x + sin((uv.x - 0.5) * PI) * 0.015;
-  float ribCoord = curvedX * ribCount + (u_mouse.x - 0.5) * 0.65;
+  // Architectural curved glass wall flute coordinates
+  float ribCount = clamp(floor(u_res.x / 30.0), 26.0, 52.0);
+  float curvedX = uv.x + sin((uv.x - 0.5) * PI) * 0.016;
+  float ribCoord = curvedX * ribCount + mOff.x * 0.72;
   float ribId = floor(ribCoord);
-  float ribLocal = fract(ribCoord) * 2.0 - 1.0;
+  float ribLocal = fract(ribCoord) * 2.0 - 1.0; // -1..+1 across each vertical crystal glass cylinder
 
-  float cylSlope = ribLocal / sqrt(max(1.0 - ribLocal * ribLocal * 0.80, 0.16));
-  float specAtRib = sampleSpec(ribId / ribCount);
+  // True 3D cylindrical glass rod normal & physical Fresnel
+  float nx = ribLocal * 0.88;
+  float nz = sqrt(max(1.0 - nx * nx, 0.14));
+  vec3 ribN = normalize(vec3(nx, 0.0, nz));
+  float ribFresnel = 0.05 + 0.95 * pow(1.0 - nz, 3.4);
+  float cylSlope = ribLocal / max(nz, 0.22);
 
-  float refractScale = 0.025 + u_bass * 0.014 + specAtRib * 0.016;
-  float chroma = 0.008 + u_mid * 0.008 + u_beat * 0.011;
+  float ribU = (ribId + 0.5) / ribCount;
+  float specAtRib = sampleFluteSpec(ribU);
+  // Traveling acoustic light ripple cascading organically from flute to flute
+  float cascade = 0.5 + 0.5 * sin(ribU * 10.0 - u_time * 1.65 + u_seed * 2.0);
+  float flutePulse = specAtRib * 0.78 + cascade * (0.14 + u_bass * 0.18);
 
-  // Compute refracted base fluid mesh cleanly (fast 3-channel optical split!)
-  vec3 meshG = sampleFluidCoverMesh(uv + vec2(cylSlope * refractScale, 0.0), t);
-  float rC = sampleCoverFast(uv + vec2(cylSlope * (refractScale + chroma), -cylSlope * 0.004)).r;
-  float bC = sampleCoverFast(uv + vec2(cylSlope * (refractScale - chroma), cylSlope * 0.004)).b;
-  vec3 refractedMesh = u_hasCover > 0.5
-    ? mix(meshG, vec3(rC, meshG.g, bC), 0.52)
-    : meshG;
+  // Aspect-preserving full-bleed cover UV + cylindrical optical lens magnification & RGB dispersion!
+  vec2 coverScale = aspect >= 1.0 ? vec2(1.0, 1.0 / aspect) : vec2(aspect, 1.0);
+  vec2 baseCovUv = (uv - 0.5) * coverScale * 0.90 + 0.5 - mOff * 0.020;
 
-  vec3 galleryGround = mix(pri * 0.85, sec * 0.65, 0.40);
-  vec3 col = mix(galleryGround, refractedMesh, 0.82) * (0.64 + u_bloom * 0.14);
+  float refractScale = 0.022 + u_bass * 0.014 + specAtRib * 0.018;
+  float chroma = (0.0065 + u_mid * 0.0075 + u_beat * 0.010) * (0.65 + ribFresnel * 1.15);
 
-  // Diagonal architectural skylight beam raking across the glass flutes
-  vec2 beamRot = rot2(-0.54) * (p - vec2((u_mouse.x - 0.5) * 0.22, 0.1));
-  float skylight = exp(-beamRot.x * beamRot.x * 2.6) * smoothstep(-0.6, 0.65, uv.y);
-  float fluteCrest = exp(-pow((ribLocal - clamp((u_mouse.x - 0.5) * 0.80 + 0.22, -0.68, 0.68)) * 5.6, 2.0));
-  float fluteGroove = pow(abs(ribLocal), 5.5);
+  vec3 refractedMesh;
+  if (u_hasCover > 0.5) {
+    vec2 gOff = vec2(cylSlope * refractScale, sin(ribU * 6.0 + t) * 0.005);
+    vec2 rOff = vec2(cylSlope * (refractScale + chroma), -cylSlope * 0.0045);
+    vec2 bOff = vec2(cylSlope * (refractScale - chroma),  cylSlope * 0.0045);
 
-  vec3 ridgeLight = mix(acc, vec3(1.1, 1.08, 1.04), 0.45);
-  col += ridgeLight * fluteCrest * (0.10 + skylight * 0.22 + specAtRib * 0.20 + u_treble * 0.12);
-  col += mix(sec, acc, 0.52) * skylight * (0.08 + u_beat * 0.08);
-  col -= vec3(0.065) * fluteGroove;
-  col += mix(sec, acc, 0.50) * pow(1.0 - abs(ribLocal), 3.0) * specAtRib * 0.16;
+    vec3 fluidG = sampleFluidCoverMesh(uv + gOff, t);
+    vec3 covR = sampleCoverFast(baseCovUv + rOff);
+    vec3 covG = sampleCoverFast(baseCovUv + gOff);
+    vec3 covB = sampleCoverFast(baseCovUv + bOff);
+    vec3 dispersedCov = governColor(boostVibrance(vec3(covR.r, covG.g, covB.b), 1.38), 0.58);
+    refractedMesh = mix(fluidG, dispersedCov, 0.62);
+  } else {
+    // Backlit architectural cathedral aurora behind fluted glass when no cover art is present
+    vec2 warpR = uv + vec2(cylSlope * (refractScale + chroma), 0.0);
+    vec2 warpG = uv + vec2(cylSlope *  refractScale,          0.0);
+    vec2 warpB = uv + vec2(cylSlope * (refractScale - chroma), 0.0);
+    float mR = fbm(warpR * 2.2 + vec2(t * 0.14, -t * 0.10));
+    float mG = fbm(warpG * 2.2 + vec2(t * 0.14, -t * 0.10));
+    float mB = fbm(warpB * 2.2 + vec2(t * 0.14, -t * 0.10));
+    vec3 cR = mix(pri * 1.2, mix(sec, acc, mR), smoothstep(0.18, 0.86, mR));
+    vec3 cG = mix(pri * 1.2, mix(sec, acc, mG), smoothstep(0.18, 0.86, mG));
+    vec3 cB = mix(pri * 1.2, mix(sec, acc, mB), smoothstep(0.18, 0.86, mB));
+    refractedMesh = governColor(vec3(cR.r, cG.g, cB.b), 0.52);
+  }
 
-  // Deep central velvet reading pocket so lyrics & poster shine cleanly
-  float centerScrim = exp(-pow((uv.x - 0.5) * 1.45, 2.0)) * exp(-pow((uv.y - 0.5) * 1.38, 2.0));
-  col *= mix(1.0, 0.44, centerScrim * 0.82);
+  vec3 galleryGround = mix(vec3(0.014, 0.016, 0.026), mix(pri * 0.88, sec * 0.58, 0.35), 0.82);
+  vec3 col = mix(galleryGround, refractedMesh, 0.86) * (0.68 + u_bloom * 0.14);
+
+  // Diagonal architectural skylight beam raking across the crystal glass rods
+  vec2 beamRot = rot2(-0.52) * (p - vec2(mOff.x * 0.24, 0.12));
+  float skylight = exp(-beamRot.x * beamRot.x * 2.4) * smoothstep(-0.62, 0.68, uv.y);
+  float skylightSharp = exp(-beamRot.x * beamRot.x * 9.5) * smoothstep(-0.35, 0.72, uv.y);
+
+  // Dual-sided 3D cylindrical bevel speculars (key skylight crest + delicate opposite glass edge reflection!)
+  vec3 keyDir = normalize(vec3(mOff.x * 1.35 + 0.52, 0.45, 0.72));
+  vec3 fillDir = normalize(vec3(-0.72, -0.20, 0.66));
+  float keySpec = pow(max(dot(ribN, keyDir), 0.0), 22.0);
+  float fillSpec = pow(max(dot(ribN, fillDir), 0.0), 18.0);
+  // Deep recessed optical contact cleft between adjacent heavy glass rods
+  float cleftShadow = pow(abs(ribLocal), 6.5);
+  // Subtle prism dispersion kiss strictly along the steep curved edges of each glass cylinder
+  vec3 flutePrism = 0.52 + 0.48 * cos(vec3(0.0, 2.094, 4.188) + ribLocal * 2.6 + ribU * 4.0 - u_time * 0.35);
+
+  vec3 ridgeLight = mix(acc, vec3(1.16, 1.13, 1.09), 0.52);
+  col += ridgeLight * keySpec * (0.12 + skylight * 0.28 + skylightSharp * 0.22 + flutePulse * 0.22 + u_treble * 0.12);
+  col += mix(sec, vec3(0.68, 0.90, 1.0), 0.48) * fillSpec * (0.055 + specAtRib * 0.10);
+  col += flutePrism * ribFresnel * (0.05 + specAtRib * 0.14 + u_beat * 0.08) * (0.45 + skylight * 0.55);
+  col += mix(sec, acc, 0.52) * skylight * (0.075 + u_beat * 0.075);
+
+  // Tactile optical glass groove contrast (deep dark seam + subtle caustic inner glow)
+  col *= mix(1.0, 0.58, cleftShadow * 0.72);
+  col += mix(sec, acc, 0.52) * pow(1.0 - abs(ribLocal), 2.8) * specAtRib * 0.15;
+
+  // Seamless velvet center reading pocket so giant Optical Poetry 4.0 lyrics float with razor clarity
+  float centerScrim = exp(-pow((uv.x - 0.5) * 1.48, 2.0)) * exp(-pow((uv.y - 0.52) * 1.42, 2.0));
+  col *= mix(1.0, 0.48, centerScrim * 0.80);
 
   col += evalRipples(uv, aspect);
   outColor = vec4(finishSceneOutput(col, p, uv, aspect), 1.0);
