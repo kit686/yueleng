@@ -770,56 +770,117 @@ void main() {
 `;
 
 // ============================================================================
-// SPACE 2: LIQUID VINYL 3.1 — Tokyo / B&O Architectural Darkroom Listening Lounge
+// SPACE 2: LIQUID VINYL 5.0 — Tokyo / B&O Architectural Hi-Fi Listening Gallery
+//          3D Sculpted Acoustic Slats × Dispersive Optical Vinyl Ripples × Gallery Spotlight
 // ============================================================================
 export const LIQUID_VINYL_FRAG = `${SHARED_GLSL_HEADER}
+
+float sampleVinylSpecSoft(float x) {
+  return sampleSpec(x - 0.018) * 0.25 + sampleSpec(x) * 0.50 + sampleSpec(x + 0.018) * 0.25;
+}
 
 void main() {
   vec2 uv = v_uv;
   float aspect = u_res.x / max(u_res.y, 1.0);
   vec2 p = (uv - 0.5) * vec2(aspect, 1.0);
-  float t = u_time * 0.22 + u_seed * 4.7;
+  vec2 mOff = u_mouse - 0.5;
+  float t = u_time * 0.20 + u_seed * 4.7;
 
-  vec3 pri = governColor(u_primary, 0.16);
-  vec3 sec = governColor(u_secondary, 0.42);
-  vec3 acc = governColor(u_accent, 0.72);
+  vec3 pri = governColor(u_primary, 0.17);
+  vec3 sec = governColor(u_secondary, 0.44);
+  vec3 acc = governColor(u_accent, 0.74);
 
-  float q = fbm(p * 1.05 + vec2(t * 0.20, -t * 0.15));
-  vec3 col = mix(vec3(0.015, 0.015, 0.022), pri * 0.72, 0.80);
-
-  if (u_hasCover > 0.5) {
-    vec3 fluidCov = sampleFluidCoverMesh(uv * 0.85 + 0.075, u_time * 0.34);
-    col = mix(col, fluidCov * 0.46, 0.56);
-  } else {
-    col = mix(col, sec * 0.52, smoothstep(0.18, 0.90, q) * 0.54);
-  }
-
-  // Subtle Japanese listening-bar vertical acoustic wall slats
-  float slatFreq = clamp(floor(u_res.x / 28.0), 28.0, 58.0);
-  float slat = sin((uv.x * slatFreq + (u_mouse.x - 0.5) * 0.30) * 2.0 * PI) * 0.5 + 0.5;
-  col *= mix(0.86, 1.04, smoothstep(0.2, 0.85, slat));
-
-  vec2 vinylCenter = vec2(mix(-0.22 * aspect, 0.0, u_centerMix), 0.01);
+  vec2 vinylCenter = vec2(mix(-0.22 * aspect, 0.0, u_centerMix), 0.02);
   vec2 dv = p - vinylCenter;
   float r = length(dv);
   float ang = atan(dv.y, dv.x);
-  float sp = sampleSpec(ang / (2.0 * PI) + 0.5 + u_time * 0.02);
+  float sp = sampleVinylSpecSoft(ang / (2.0 * PI) + 0.5 + u_time * 0.018);
 
-  float pool = exp(-r * r * (2.3 - u_bass * 0.50));
-  col += mix(sec, acc, 0.50) * pool * (0.28 + u_bloom * 0.20 + u_beat * 0.22);
+  // 1. Concentric Optical Wave Field radiating from the glass platter (refracts the gallery wall!)
+  float rippleEnv = smoothstep(0.16, 0.34, r) * exp(-r * 1.48);
+  float wavePhase = r * 24.0 - u_time * 2.85 - sp * 2.1;
+  float radialRefract = cos(wavePhase) * rippleEnv * (0.010 + u_bass * 0.012 + u_beat * 0.008);
+  vec2 radialDir = dv / max(r, 0.001);
 
-  float ringWave = sin(r * 26.0 - u_time * 3.2 - sp * 2.4);
-  float ringSharp = pow(max(0.0, ringWave), 10.0) * smoothstep(0.18, 0.34, r) * exp(-r * 1.75);
-  col += mix(acc, vec3(1.1, 1.06, 1.0), 0.38) * ringSharp * (0.22 + u_bass * 0.36 + sp * 0.30);
+  // 2. Full-Resolution Fluid Album Cover Ambient Reflection on Dark Gallery Wall
+  float q = fbm(p * 1.05 + vec2(t * 0.18, -t * 0.14));
+  vec3 col = mix(vec3(0.013, 0.014, 0.021), pri * 0.74, 0.80);
 
-  vec2 beamP = p - vec2(vinylCenter.x - 0.14, 0.68);
-  float beamAng = atan(beamP.x, -beamP.y) + (u_mouse.x - 0.5) * 0.16;
-  float shaft = exp(-beamAng * beamAng * 8.5) * smoothstep(-0.68, 0.58, p.y);
-  col += mix(acc, vec3(1.05, 1.02, 0.96), 0.50) * shaft * (0.10 + u_treble * 0.08);
+  if (u_hasCover > 0.5) {
+    vec2 coverScale = aspect >= 1.0 ? vec2(1.0, 1.0 / aspect) : vec2(aspect, 1.0);
+    vec2 baseCovUv = (uv - 0.5) * coverScale * 0.90 + 0.5 - mOff * 0.022 + radialDir * radialRefract;
+    vec3 fluidCov = sampleFluidCoverMesh(uv * 0.86 + 0.07 + radialDir * radialRefract * 0.7, u_time * 0.28);
+    vec3 softCov = governColor(boostVibrance(mix(sampleCoverFast(baseCovUv), fluidCov, 0.62), 1.28), 0.46);
+    col = mix(col, softCov * 0.54, 0.64);
+  } else {
+    col = mix(col, sec * 0.56, smoothstep(0.18, 0.90, q) * 0.56);
+  }
 
-  float floorY = 0.145 + sampleSpec(uv.x) * 0.05;
-  float dFloor = abs(uv.y - floorY);
-  col += mix(sec, acc, 0.52) * exp(-(dFloor * dFloor) / 0.00018) * (0.26 + u_bass * 0.20);
+  // 3. 3D Architectural Acoustic Wall Slats (cylindrical lighting facing both spotlight & turntable glow!)
+  float slatCount = clamp(floor(u_res.x / 24.0), 32.0, 68.0);
+  float slatCoord = uv.x * slatCount + mOff.x * 0.35;
+  float slatLocal = fract(slatCoord) * 2.0 - 1.0; // -1..+1 across each acoustic rib
+  float slatMask = smoothstep(0.96, 0.78, abs(slatLocal)); // recessed dark acoustic felt groove between slats
+  float slatNx = slatLocal * 0.78;
+  float slatNz = sqrt(max(1.0 - slatNx * slatNx, 0.12));
+  vec3 slatN = normalize(vec3(slatNx, 0.0, slatNz));
+
+  // Directional grazing illumination from the turntable's luminous rim onto every slat bevel!
+  vec3 toDeck = normalize(vec3(vinylCenter.x - p.x, (vinylCenter.y - p.y) * 0.5, 0.55));
+  float deckSlatLit = max(dot(slatN, toDeck), 0.0) * exp(-r * 1.15);
+  // Overhead gallery track spotlight grazing the slats
+  vec3 toSpot = normalize(vec3((vinylCenter.x - 0.18) - p.x, 0.85 - p.y, 0.65));
+  float spotSlatLit = pow(max(dot(slatN, toSpot), 0.0), 3.0) * smoothstep(-0.65, 0.65, p.y);
+
+  // Deep shadow inside felt grooves + warm brushed highlight along rounded wood/obsidian slat ridges
+  col *= mix(0.62, 1.06, slatMask);
+  col += mix(sec, acc, 0.52) * deckSlatLit * slatMask * (0.12 + u_bass * 0.12 + u_beat * 0.10);
+  col += mix(vec3(1.02, 0.98, 0.92), acc, 0.32) * spotSlatLit * slatMask * (0.065 + u_treble * 0.045);
+
+  // 4. Sculpted Turntable Aura Pool + Dispersive Optical Concentric Soundwave Ripples
+  float pool = exp(-r * r * (2.15 - u_bass * 0.45));
+  col += mix(sec, acc, 0.48) * pool * (0.26 + u_bloom * 0.18 + u_beat * 0.20);
+
+  // Subtle physical RGB prismatic chromatic split across the expanding vinyl soundwaves!
+  float dispR = 0.012 * (0.6 + u_bass + u_beat * 0.6);
+  float ringR = pow(max(0.0, sin((r - dispR) * 24.0 - u_time * 2.85 - sp * 2.1)), 12.0);
+  float ringG = pow(max(0.0, sin( r          * 24.0 - u_time * 2.85 - sp * 2.1)), 12.0);
+  float ringB = pow(max(0.0, sin((r + dispR) * 24.0 - u_time * 2.85 - sp * 2.1)), 12.0);
+  vec3 prismRing = vec3(ringR, ringG, ringB) * mix(acc, vec3(1.16, 1.12, 1.06), 0.42);
+  col += prismRing * rippleEnv * (0.28 + u_bass * 0.34 + sp * 0.32 + u_beat * 0.20);
+
+  // Delicate acoustic caustics shimmering softly around the platter's outer perimeter
+  float deckCaust = opticalCaustics(dv * 3.4 + vec2(t * 0.15, -t * 0.12), u_time * 0.45);
+  col += mix(sec, acc, 0.58) * deckCaust * rippleEnv * (0.06 + u_bloom * 0.08 + u_treble * 0.06);
+
+  // 5. Architectural Gallery Spotlight Shaft + Subtle Dust Haze
+  vec2 beamP = p - vec2(vinylCenter.x - 0.16, 0.72);
+  float beamAng = atan(beamP.x, -beamP.y) + mOff.x * 0.14;
+  float shaftCore = exp(-beamAng * beamAng * 12.0);
+  float shaftWide = exp(-beamAng * beamAng * 3.8) * 0.35;
+  float shaftY = smoothstep(-0.65, 0.62, p.y);
+  col += mix(acc, vec3(1.06, 1.02, 0.95), 0.56) * (shaftCore + shaftWide) * shaftY * (0.095 + u_treble * 0.065);
+
+  // 6. Calm Velvet Right-Stage Reading Pocket so lyrics/placard shine with museum contrast
+  float rightPocket = (1.0 - u_centerMix) * exp(-pow((uv.x - 0.72) * 1.95, 2.0)) * exp(-pow((uv.y - 0.52) * 1.65, 2.0));
+  col *= mix(1.0, 0.66, rightPocket);
+
+  // 7. Anodized Dark-Mirror Audio Console Shelf Reflection Horizon
+  float floorSpec = sampleVinylSpecSoft(uv.x);
+  float floorY = 0.150 + floorSpec * 0.045;
+  float dFloor = uv.y - floorY;
+  float edgeFade = smoothstep(0.0, 0.12, uv.x) * smoothstep(1.0, 0.88, uv.x);
+  float floorDisp = 0.0016 * (0.5 + floorSpec + u_beat * 0.4);
+  vec3 floorCore = vec3(
+    exp(-pow((dFloor - floorDisp) / 0.0022, 2.0)),
+    exp(-pow( dFloor              / 0.0020, 2.0)),
+    exp(-pow((dFloor + floorDisp) / 0.0022, 2.0))
+  );
+  float floorMist = exp(-pow(dFloor / 0.024, 2.0)) * 0.22;
+  // Soft console reflection directly beneath the turntable
+  float deckReflect = exp(-pow((p.x - vinylCenter.x) * 3.0, 2.0)) * exp(-pow((uv.y - 0.12) * 10.0, 2.0));
+  col += (floorCore * mix(acc, vec3(1.14, 1.10, 1.06), 0.38) * 0.65 + mix(sec, acc, 0.52) * floorMist) * edgeFade * (0.28 + floorSpec * 0.55 + u_bass * 0.22);
+  col += mix(sec, acc, 0.55) * deckReflect * (0.14 + u_bass * 0.14 + u_beat * 0.12);
 
   col += evalRipples(uv, aspect);
   outColor = vec4(finishSceneOutput(col, p, uv, aspect), 1.0);

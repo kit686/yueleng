@@ -3775,7 +3775,7 @@ body.lume-halo-body,
 /* ==================== 3D Parallax Optical Vinyl SVG Tonearm ==================== */
 
 .vinyl-deck-wrap {
-  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
   transform-style: preserve-3d;
   touch-action: none;
 }

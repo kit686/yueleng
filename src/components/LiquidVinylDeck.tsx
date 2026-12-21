@@ -34,15 +34,16 @@ export function LiquidVinylDeck({
   onTogglePlay,
   onOpenStudio,
 }: LiquidVinylDeckProps) {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const coverImgRef = useRef<HTMLImageElement | null>(null);
   const playingRef = useRef(isPlaying);
   const progressRef = useRef(0);
+  const bassPulseRef = useRef(bassPulse);
   const tiltRef = useRef({ rx: 0, ry: 0, targetRx: 0, targetRy: 0 });
   const draggingRef = useRef(false);
 
   const [hoverProgress, setHoverProgress] = useState<number | null>(null);
-  const [tiltCss, setTiltCss] = useState({ rx: 0, ry: 0 });
   const [isPressingIn, setIsPressingIn] = useState(false);
 
   const effectiveDuration = durationMs || track?.duration_ms || 0;
@@ -50,6 +51,7 @@ export function LiquidVinylDeck({
 
   playingRef.current = isPlaying;
   progressRef.current = progress;
+  bassPulseRef.current = bassPulse;
 
   // Trigger smooth fresh-pressing entrance WITHOUT ever remounting the <canvas> element!
   useEffect(() => {
@@ -97,10 +99,14 @@ export function LiquidVinylDeck({
         canvas.height = size;
       }
 
-      // Smooth 3D tilt angle for real-time anisotropic reflection shift
+      // Smooth 3D spring tilt updated directly on DOM transform (ZERO React re-renders on pointermove!)
       const tilt = tiltRef.current;
-      tilt.rx += (tilt.targetRx - tilt.rx) * Math.min(1, dt * 8.0);
-      tilt.ry += (tilt.targetRy - tilt.ry) * Math.min(1, dt * 8.0);
+      tilt.rx += (tilt.targetRx - tilt.rx) * Math.min(1, dt * 8.5);
+      tilt.ry += (tilt.targetRy - tilt.ry) * Math.min(1, dt * 8.5);
+      if (wrapRef.current) {
+        const sc = 1 + (tel.bass * 0.016 + bassPulseRef.current * 0.010);
+        wrapRef.current.style.transform = `perspective(1100px) rotateX(${tilt.rx.toFixed(2)}deg) rotateY(${tilt.ry.toFixed(2)}deg) scale(${sc.toFixed(4)})`;
+      }
 
       const cx = size / 2;
       const cy = size / 2;
@@ -115,63 +121,104 @@ export function LiquidVinylDeck({
       const [sR, sG, sB] = tel.active_colors.secondary.map((v) => Math.round(v * 255));
       const [aR, aG, aB] = tel.active_colors.accent.map((v) => Math.round(v * 255));
 
-      const outerR = size * 0.405;
-      const plinthR = outerR * 1.055;
-      const grooveOuter = outerR * 0.94;
-      const grooveInner = outerR * 0.425;
+      const outerR = size * 0.402;
+      const plinthR = outerR * 1.062;
+      const grooveOuter = outerR * 0.935;
+      const grooveInner = outerR * 0.428;
       const labelR = outerR * 0.395;
       const t = now * 0.001;
 
-      // 0. Sculpted Smoked-Glass Turntable Plinth Ring (B&O machined chassis ring)
+      // 0. Sculpted B&O Machined Anodized Chassis Plinth + Rotating Stroboscopic Precision Dots
       ctx.save();
       ctx.beginPath();
-      ctx.arc(cx, cy + size * 0.008, plinthR, 0, Math.PI * 2);
+      ctx.arc(cx, cy + size * 0.007, plinthR, 0, Math.PI * 2);
       const plinthGrad = ctx.createLinearGradient(cx - plinthR, cy - plinthR, cx + plinthR, cy + plinthR);
-      plinthGrad.addColorStop(0, "rgba(255, 255, 255, 0.24)");
-      plinthGrad.addColorStop(0.35, "rgba(18, 22, 34, 0.56)");
-      plinthGrad.addColorStop(0.75, "rgba(10, 12, 20, 0.68)");
-      plinthGrad.addColorStop(1, `rgba(${aR}, ${aG}, ${aB}, 0.28)`);
+      plinthGrad.addColorStop(0, "rgba(255, 255, 255, 0.26)");
+      plinthGrad.addColorStop(0.28, "rgba(22, 26, 38, 0.62)");
+      plinthGrad.addColorStop(0.72, "rgba(9, 11, 18, 0.74)");
+      plinthGrad.addColorStop(1, `rgba(${aR}, ${aG}, ${aB}, 0.30)`);
       ctx.fillStyle = plinthGrad;
       ctx.fill();
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.22)";
-      ctx.lineWidth = 1.2 * dpr;
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.20)";
+      ctx.lineWidth = 1.15 * dpr;
       ctx.stroke();
+
+      // Horological / Technics-style 72 precision stroboscopic index dots rotating with platter inertia!
+      const strobeR = (outerR + plinthR) * 0.502;
+      for (let i = 0; i < 72; i++) {
+        const a = angle + (i / 72) * Math.PI * 2;
+        const sx = cx + Math.cos(a) * strobeR;
+        const sy = cy + Math.sin(a) * strobeR;
+        const isMajor = i % 6 === 0;
+        const lightCatch = 0.22 + 0.52 * Math.max(0, Math.cos(a + 0.78 - tilt.ry * 0.06));
+        ctx.fillStyle = isMajor
+          ? `rgba(255, 252, 245, ${lightCatch.toFixed(2)})`
+          : `rgba(255, 255, 255, ${(lightCatch * 0.46).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(sx, sy, (isMajor ? 1.45 : 0.85) * dpr, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
 
-      // 1. Outer 64-band Polar Silk Acoustic Ribbon floating around the glass platter
-      ctx.save();
-      ctx.beginPath();
-      const pts = 128;
-      for (let i = 0; i <= pts; i++) {
-        const u = i / pts;
-        const a = u * Math.PI * 2 - Math.PI / 2;
-        const fold = 1 - Math.abs(((u * 2 + t * 0.028) % 2) - 1);
-        const spec = tel.spectrum[Math.min(63, Math.floor(fold * 63))] ?? 0;
-        const r = plinthR + size * 0.012 + spec * size * 0.052 * (0.9 + tel.bass * 0.45);
-        const x = cx + Math.cos(a) * r;
-        const y = cy + Math.sin(a) * r;
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.closePath();
-      ctx.strokeStyle = `rgba(${aR}, ${aG}, ${aB}, ${0.56 + tel.energy * 0.38})`;
-      ctx.lineWidth = 1.55 * dpr;
-      ctx.shadowColor = `rgba(${sR}, ${sG}, ${sB}, 0.92)`;
-      ctx.shadowBlur = 16 * dpr;
-      ctx.stroke();
-      ctx.restore();
+      // 1. Silky Dual-Filament Prismatic Polar Acoustic Ribbon floating around the machined plinth
+      const pts = 96;
+      const drawPolarSilk = (radiusShift: number, phaseOffset: number, stroke: string, width: number, blur: number) => {
+        const coords: [number, number][] = [];
+        for (let i = 0; i < pts; i++) {
+          const u = i / pts;
+          const a = u * Math.PI * 2 - Math.PI / 2;
+          const fold = 1 - Math.abs(((u * 2 + t * 0.024 + phaseOffset) % 2) - 1);
+          const idxF = fold * 62;
+          const i0 = Math.floor(idxF);
+          const frac = idxF - i0;
+          const sM = tel.spectrum[Math.max(0, i0 - 1)] ?? 0;
+          const s0 = tel.spectrum[i0] ?? 0;
+          const sP = tel.spectrum[Math.min(63, i0 + 1)] ?? 0;
+          const specSmooth = sM * 0.25 + (s0 * (1 - frac) + sP * frac) * 0.5 + sP * 0.25;
+          const idleWave = playingRef.current ? 0 : 0.045 + 0.03 * Math.sin(a * 4 + t * 1.4);
+          const amp = Math.max(specSmooth, idleWave);
+          const r = plinthR + size * (0.013 + radiusShift) + amp * size * 0.048 * (0.85 + tel.bass * 0.42);
+          coords.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+        }
+        ctx.save();
+        ctx.beginPath();
+        for (let i = 0; i < pts; i++) {
+          const p0 = coords[i];
+          const p1 = coords[(i + 1) % pts];
+          const midX = (p0[0] + p1[0]) * 0.5;
+          const midY = (p0[1] + p1[1]) * 0.5;
+          if (i === 0) {
+            const pPrev = coords[pts - 1];
+            ctx.moveTo((pPrev[0] + p0[0]) * 0.5, (pPrev[1] + p0[1]) * 0.5);
+          }
+          ctx.quadraticCurveTo(p0[0], p0[1], midX, midY);
+        }
+        ctx.closePath();
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = width * dpr;
+        if (blur > 0) {
+          ctx.shadowColor = stroke;
+          ctx.shadowBlur = blur * dpr;
+        }
+        ctx.stroke();
+        ctx.restore();
+      };
+
+      // Subtle cool/warm prismatic ghost filament + luminous main pearl-accent silk filament
+      drawPolarSilk(0.004, 0.03, `rgba(${sR}, ${sG}, ${sB}, ${0.32 + tel.mid * 0.28})`, 1.05, 8);
+      drawPolarSilk(0.0, 0.0, `rgba(${Math.min(255, aR + 40)}, ${Math.min(255, aG + 40)}, ${Math.min(255, aB + 40)}, ${0.58 + tel.energy * 0.36})`, 1.45, 14);
 
       // 2. Deep floating drop shadow cast beneath the glass vinyl platter
       ctx.save();
-      const shX = cx - tilt.ry * 1.1 * dpr;
-      const shY = cy + size * 0.026 + tilt.rx * 1.1 * dpr;
-      const shadowG = ctx.createRadialGradient(shX, shY, outerR * 0.35, shX, shY, outerR * 1.14);
-      shadowG.addColorStop(0, "rgba(0, 0, 0, 0.78)");
-      shadowG.addColorStop(0.76, "rgba(0, 0, 0, 0.42)");
+      const shX = cx - tilt.ry * 1.2 * dpr;
+      const shY = cy + size * 0.028 + tilt.rx * 1.2 * dpr;
+      const shadowG = ctx.createRadialGradient(shX, shY, outerR * 0.32, shX, shY, outerR * 1.15);
+      shadowG.addColorStop(0, "rgba(0, 0, 0, 0.80)");
+      shadowG.addColorStop(0.74, "rgba(0, 0, 0, 0.44)");
       shadowG.addColorStop(1, "rgba(0, 0, 0, 0)");
       ctx.fillStyle = shadowG;
       ctx.beginPath();
-      ctx.arc(shX, shY, outerR * 1.14, 0, Math.PI * 2);
+      ctx.arc(shX, shY, outerR * 1.15, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
 
@@ -181,87 +228,109 @@ export function LiquidVinylDeck({
       ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
       ctx.clip();
 
-      const discGrad = ctx.createRadialGradient(cx, cy, labelR * 0.8, cx, cy, outerR);
-      discGrad.addColorStop(0, `rgba(${Math.round(pR * 0.42)}, ${Math.round(pG * 0.42)}, ${Math.round(pB * 0.54)}, 0.92)`);
-      discGrad.addColorStop(0.52, "rgba(11, 13, 21, 0.88)");
-      discGrad.addColorStop(0.90, `rgba(${Math.round(sR * 0.32)}, ${Math.round(sG * 0.32)}, ${Math.round(sB * 0.42)}, 0.82)`);
-      discGrad.addColorStop(1, `rgba(${aR}, ${aG}, ${aB}, 0.46)`);
+      const discGrad = ctx.createRadialGradient(cx - tilt.ry * 2.5, cy - tilt.rx * 2.5, labelR * 0.72, cx, cy, outerR);
+      discGrad.addColorStop(0, `rgba(${Math.round(pR * 0.48)}, ${Math.round(pG * 0.48)}, ${Math.round(pB * 0.58)}, 0.94)`);
+      discGrad.addColorStop(0.48, "rgba(9, 11, 18, 0.90)");
+      discGrad.addColorStop(0.86, `rgba(${Math.round(sR * 0.34)}, ${Math.round(sG * 0.34)}, ${Math.round(sB * 0.44)}, 0.84)`);
+      discGrad.addColorStop(1, `rgba(${aR}, ${aG}, ${aB}, 0.50)`);
       ctx.fillStyle = discGrad;
       ctx.fillRect(cx - outerR, cy - outerR, outerR * 2, outerR * 2);
 
-      // Dynamic Anisotropic Prism Butterfly Sheen tracking 3D tilt angle!
+      // Multi-Harmonic Anisotropic Butterfly Specular + Micro-Groove Diffraction Prism Sheen!
       ctx.save();
       ctx.translate(cx, cy);
-      ctx.rotate(-0.62 + tilt.ry * 0.045 + Math.sin(t * 0.45) * 0.05);
-      const sheenG = ctx.createLinearGradient(-outerR, -outerR * 0.35, outerR, outerR * 0.35);
+      ctx.rotate(-0.62 + tilt.ry * 0.052 + Math.sin(t * 0.42) * 0.05);
+      const sheenG = ctx.createLinearGradient(-outerR, -outerR * 0.38, outerR, outerR * 0.38);
       sheenG.addColorStop(0.0, "rgba(255,255,255,0)");
-      sheenG.addColorStop(0.24, `rgba(${sR}, ${sG}, ${sB}, ${0.18 + tel.mid * 0.16})`);
-      sheenG.addColorStop(0.45, `rgba(255, 253, 248, ${0.28 + tel.treble * 0.20})`);
-      sheenG.addColorStop(0.54, `rgba(${aR}, ${aG}, ${aB}, ${0.26 + tel.chorus_bloom * 0.22})`);
-      sheenG.addColorStop(0.76, "rgba(255,255,255,0)");
+      sheenG.addColorStop(0.22, `rgba(${sR}, ${sG}, ${sB}, ${0.20 + tel.mid * 0.16})`);
+      sheenG.addColorStop(0.43, `rgba(255, 253, 248, ${0.32 + tel.treble * 0.22})`);
+      sheenG.addColorStop(0.50, `rgba(175, 232, 255, ${0.22 + tel.treble * 0.18})`);
+      sheenG.addColorStop(0.57, `rgba(${aR}, ${aG}, ${aB}, ${0.28 + tel.chorus_bloom * 0.22})`);
+      sheenG.addColorStop(0.78, "rgba(255,255,255,0)");
       ctx.fillStyle = sheenG;
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.arc(0, 0, outerR, -0.44, 0.44);
+      ctx.arc(0, 0, outerR, -0.46, 0.46);
       ctx.closePath();
       ctx.fill();
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.arc(0, 0, outerR, Math.PI - 0.44, Math.PI + 0.44);
+      ctx.arc(0, 0, outerR, Math.PI - 0.46, Math.PI + 0.46);
+      ctx.closePath();
+      ctx.fill();
+
+      // Razor-sharp inner specular core ribbon inside the butterfly wing
+      ctx.fillStyle = `rgba(255, 252, 246, ${0.14 + tel.treble * 0.12})`;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, outerR, -0.10, 0.10);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, outerR, Math.PI - 0.10, Math.PI + 0.10);
       ctx.closePath();
       ctx.fill();
       ctx.restore();
 
-      // Secondary subtle iridescent chromatic dispersion wing perpendicular to main sheen
+      // Secondary subtle diffraction-grating prismatic wing perpendicular to main butterfly
       ctx.save();
       ctx.translate(cx, cy);
-      ctx.rotate(0.95 - tilt.rx * 0.04);
+      ctx.rotate(0.95 - tilt.rx * 0.048);
       const chromaG = ctx.createLinearGradient(-outerR, 0, outerR, 0);
       chromaG.addColorStop(0, "rgba(0,0,0,0)");
-      chromaG.addColorStop(0.44, `rgba(110, 215, 255, ${0.09 + tel.treble * 0.08})`);
-      chromaG.addColorStop(0.56, `rgba(255, 195, 145, ${0.09 + tel.bass * 0.08})`);
+      chromaG.addColorStop(0.38, `rgba(120, 218, 255, ${0.11 + tel.treble * 0.10})`);
+      chromaG.addColorStop(0.50, `rgba(218, 185, 255, ${0.09 + tel.mid * 0.09})`);
+      chromaG.addColorStop(0.62, `rgba(255, 200, 152, ${0.11 + tel.bass * 0.10})`);
       chromaG.addColorStop(1, "rgba(0,0,0,0)");
       ctx.fillStyle = chromaG;
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.arc(0, 0, outerR, -0.22, 0.22);
+      ctx.arc(0, 0, outerR, -0.24, 0.24);
       ctx.closePath();
       ctx.fill();
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      ctx.arc(0, 0, outerR, Math.PI - 0.22, Math.PI + 0.22);
+      ctx.arc(0, 0, outerR, Math.PI - 0.24, Math.PI + 0.24);
       ctx.closePath();
       ctx.fill();
       ctx.restore();
 
-      // Precision Concentric Acoustic Micro-Grooves (52 lathe-cut grooves)
-      const grooveCount = 52;
+      // Precision Concentric Acoustic Micro-Grooves (68 lathe-cut grooves with realistic LP track bands!)
+      const grooveCount = 68;
       const activeGrooveR = grooveOuter - progressRef.current * (grooveOuter - grooveInner);
       for (let i = 0; i < grooveCount; i++) {
         const frac = i / (grooveCount - 1);
         const r = grooveInner + frac * (grooveOuter - grooveInner);
+        // Realistic glossy track-divider pause bands at 28%, 58%, 84%
+        const isBandGap = i === 19 || i === 39 || i === 57;
         const played = r >= activeGrooveR;
         const bin = tel.spectrum[Math.floor(frac * 63)] ?? 0;
         ctx.beginPath();
         ctx.arc(cx, cy, r, 0, Math.PI * 2);
-        ctx.strokeStyle = played
-          ? `rgba(${aR}, ${aG}, ${aB}, ${0.14 + bin * 0.28})`
-          : `rgba(255, 255, 255, ${0.055 + (i % 6 === 0 ? 0.045 : 0)})`;
-        ctx.lineWidth = (i % 10 === 0 ? 1.1 : 0.62) * dpr;
+        if (isBandGap) {
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
+          ctx.lineWidth = 1.25 * dpr;
+        } else {
+          ctx.strokeStyle = played
+            ? `rgba(${aR}, ${aG}, ${aB}, ${0.13 + bin * 0.28})`
+            : `rgba(255, 255, 255, ${0.048 + (i % 7 === 0 ? 0.042 : 0)})`;
+          ctx.lineWidth = (i % 12 === 0 ? 0.95 : 0.56) * dpr;
+        }
         ctx.stroke();
       }
 
-      // Luminous current-position optical laser track groove
+      // Luminous current-position optical laser track groove (with subtle harmonic shimmer)
       ctx.beginPath();
       ctx.arc(cx, cy, activeGrooveR, 0, Math.PI * 2);
-      ctx.strokeStyle = `rgba(${aR}, ${aG}, ${aB}, ${0.82 + tel.bass * 0.18})`;
-      ctx.lineWidth = 1.75 * dpr;
-      ctx.shadowColor = `rgba(${aR}, ${aG}, ${aB}, 0.95)`;
-      ctx.shadowBlur = 12 * dpr;
+      ctx.strokeStyle = `rgba(${Math.min(255, aR + 45)}, ${Math.min(255, aG + 45)}, ${Math.min(255, aB + 45)}, ${0.86 + tel.bass * 0.14})`;
+      ctx.lineWidth = 1.65 * dpr;
+      ctx.shadowColor = `rgba(${aR}, ${aG}, ${aB}, 0.96)`;
+      ctx.shadowBlur = 13 * dpr;
       ctx.stroke();
       ctx.shadowBlur = 0;
 
-      // Rotating Center Album Art Label
+      // Rotating Center Album Art Label sealed under Curved Sapphire-Crystal Dome Lens
       ctx.save();
       ctx.translate(cx, cy);
       ctx.rotate(angle);
@@ -281,71 +350,112 @@ export function LiquidVinylDeck({
         ctx.fillRect(-labelR, -labelR, labelR * 2, labelR * 2);
       }
 
-      // Subtle glossy vinyl label varnish sheen + inner typography ring
-      const varnish = ctx.createLinearGradient(-labelR, -labelR, labelR, labelR);
-      varnish.addColorStop(0, "rgba(255, 255, 255, 0.22)");
-      varnish.addColorStop(0.45, "rgba(255, 255, 255, 0)");
-      varnish.addColorStop(1, "rgba(0, 0, 0, 0.24)");
-      ctx.fillStyle = varnish;
-      ctx.fillRect(-labelR, -labelR, labelR * 2, labelR * 2);
-
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.34)";
-      ctx.lineWidth = 1.2 * dpr;
+      // Inner typography hairline ring spinning with the vinyl label
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.30)";
+      ctx.lineWidth = 1.05 * dpr;
       ctx.beginPath();
-      ctx.arc(0, 0, labelR * 0.92, 0, Math.PI * 2);
+      ctx.arc(0, 0, labelR * 0.91, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
 
-      // Machined Titanium Center Spindle Cap
+      // Stationary Curved Sapphire-Crystal Lens Dome Reflection (responds to 3D tilt, stays aligned with room skylight!)
+      ctx.save();
       ctx.beginPath();
-      ctx.arc(cx, cy, labelR * 0.145, 0, Math.PI * 2);
+      ctx.arc(cx, cy, labelR, 0, Math.PI * 2);
+      ctx.clip();
+      const domeX = cx - labelR * 0.34 - tilt.ry * 2.2;
+      const domeY = cy - labelR * 0.38 - tilt.rx * 2.2;
+      const domeSpec = ctx.createRadialGradient(domeX, domeY, 0, domeX, domeY, labelR * 1.15);
+      domeSpec.addColorStop(0, "rgba(255, 255, 255, 0.28)");
+      domeSpec.addColorStop(0.32, "rgba(255, 255, 255, 0.06)");
+      domeSpec.addColorStop(0.75, "rgba(0, 0, 0, 0.04)");
+      domeSpec.addColorStop(1, "rgba(0, 0, 0, 0.34)");
+      ctx.fillStyle = domeSpec;
+      ctx.fillRect(cx - labelR, cy - labelR, labelR * 2, labelR * 2);
+      ctx.restore();
+
+      // Crisp chamfered bezel ring framing the sapphire center label
+      ctx.beginPath();
+      ctx.arc(cx, cy, labelR, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.26)";
+      ctx.lineWidth = 1.2 * dpr;
+      ctx.stroke();
+
+      // Machined Titanium Center Spindle Cap with knurled inner bezel
+      ctx.beginPath();
+      ctx.arc(cx, cy, labelR * 0.15, 0, Math.PI * 2);
       ctx.fillStyle = "#0a0c12";
       ctx.fill();
       ctx.strokeStyle = `rgba(${aR}, ${aG}, ${aB}, 0.85)`;
-      ctx.lineWidth = 1.45 * dpr;
+      ctx.lineWidth = 1.35 * dpr;
       ctx.stroke();
 
       const pinGrad = ctx.createRadialGradient(
-        cx - labelR * 0.02,
-        cy - labelR * 0.02,
+        cx - labelR * 0.024,
+        cy - labelR * 0.024,
         0,
         cx,
         cy,
-        labelR * 0.068,
+        labelR * 0.072,
       );
       pinGrad.addColorStop(0, "#ffffff");
-      pinGrad.addColorStop(0.6, "#dfd8cc");
-      pinGrad.addColorStop(1, "#6c7280");
+      pinGrad.addColorStop(0.58, "#e2dcd0");
+      pinGrad.addColorStop(1, "#5e6574");
       ctx.beginPath();
-      ctx.arc(cx, cy, labelR * 0.068, 0, Math.PI * 2);
+      ctx.arc(cx, cy, labelR * 0.072, 0, Math.PI * 2);
       ctx.fillStyle = pinGrad;
       ctx.fill();
 
       ctx.restore(); // end disc clip
 
-      // Crisp crystal bevel Fresnel rim around outer glass vinyl edge
+      // Double-Chamfered Crystal Optical Glass Outer Rim (physical edge thickness tracking 3D tilt!)
       ctx.beginPath();
       ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
-      const rimGrad = ctx.createLinearGradient(cx - outerR, cy - outerR, cx + outerR, cy + outerR);
-      rimGrad.addColorStop(0, `rgba(255, 255, 255, ${0.42 + tel.treble * 0.26})`);
-      rimGrad.addColorStop(0.5, "rgba(255, 255, 255, 0.08)");
-      rimGrad.addColorStop(1, `rgba(${aR}, ${aG}, ${aB}, 0.45)`);
+      const rimGrad = ctx.createLinearGradient(
+        cx - outerR + tilt.ry * 4,
+        cy - outerR + tilt.rx * 4,
+        cx + outerR - tilt.ry * 4,
+        cy + outerR - tilt.rx * 4,
+      );
+      rimGrad.addColorStop(0, `rgba(255, 255, 255, ${0.52 + tel.treble * 0.26})`);
+      rimGrad.addColorStop(0.32, "rgba(185, 225, 255, 0.16)");
+      rimGrad.addColorStop(0.62, "rgba(255, 255, 255, 0.06)");
+      rimGrad.addColorStop(1, `rgba(${aR}, ${aG}, ${aB}, 0.56)`);
       ctx.strokeStyle = rimGrad;
-      ctx.lineWidth = 1.45 * dpr;
+      ctx.lineWidth = 1.8 * dpr;
       ctx.stroke();
 
-      // 4. Precision Optical Laser Stylus Spark right where the beam kisses the active groove
+      ctx.beginPath();
+      ctx.arc(cx, cy, outerR - 2.6 * dpr, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.11)";
+      ctx.lineWidth = 0.8 * dpr;
+      ctx.stroke();
+
+      // 4. Precision Optical Laser Stylus Reading Spark + Tangential Groove Micro-Arc
       if (playingRef.current) {
         const contactAngle = 0.22 + progressRef.current * 0.20;
         const lx = cx + Math.cos(contactAngle) * activeGrooveR;
         const ly = cy + Math.sin(contactAngle) * activeGrooveR;
-        const lg = ctx.createRadialGradient(lx, ly, 0, lx, ly, 20 * dpr);
+
+        // Luminous tangential laser read-arc hugging the active groove right under the stylus
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, activeGrooveR, contactAngle - 0.18, contactAngle + 0.18);
+        ctx.strokeStyle = `rgba(255, 255, 255, ${0.72 + tel.treble * 0.25})`;
+        ctx.lineWidth = 2.2 * dpr;
+        ctx.shadowColor = `rgba(${aR}, ${aG}, ${aB}, 1)`;
+        ctx.shadowBlur = 14 * dpr;
+        ctx.stroke();
+        ctx.restore();
+
+        const lg = ctx.createRadialGradient(lx, ly, 0, lx, ly, 22 * dpr);
         lg.addColorStop(0, "rgba(255, 255, 255, 0.98)");
-        lg.addColorStop(0.28, `rgba(${aR}, ${aG}, ${aB}, 0.82)`);
+        lg.addColorStop(0.24, `rgba(${aR}, ${aG}, ${aB}, 0.86)`);
+        lg.addColorStop(0.62, `rgba(${sR}, ${sG}, ${sB}, 0.26)`);
         lg.addColorStop(1, "rgba(0,0,0,0)");
         ctx.fillStyle = lg;
         ctx.beginPath();
-        ctx.arc(lx, ly, 20 * dpr, 0, Math.PI * 2);
+        ctx.arc(lx, ly, 22 * dpr, 0, Math.PI * 2);
         ctx.fill();
       }
     };
@@ -369,11 +479,8 @@ export function LiquidVinylDeck({
     const rect = e.currentTarget.getBoundingClientRect();
     const nx = (e.clientX - rect.left) / Math.max(rect.width, 1) - 0.5;
     const ny = (e.clientY - rect.top) / Math.max(rect.height, 1) - 0.5;
-    const targetRx = -ny * 13;
-    const targetRy = nx * 13;
-    tiltRef.current.targetRx = targetRx;
-    tiltRef.current.targetRy = targetRy;
-    setTiltCss({ rx: targetRx, ry: targetRy });
+    tiltRef.current.targetRx = -ny * 13;
+    tiltRef.current.targetRy = nx * 13;
 
     const p = computeGrooveProgress(e.clientX, e.clientY, rect);
     setHoverProgress(p);
@@ -385,7 +492,6 @@ export function LiquidVinylDeck({
   const handlePointerLeave = () => {
     tiltRef.current.targetRx = 0;
     tiltRef.current.targetRy = 0;
-    setTiltCss({ rx: 0, ry: 0 });
     setHoverProgress(null);
     draggingRef.current = false;
   };
@@ -420,14 +526,12 @@ export function LiquidVinylDeck({
 
   return (
     <div
+      ref={wrapRef}
       className={`vinyl-deck-wrap ${isPressingIn ? "vinyl-pressing-enter" : ""}`}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerLeave={handlePointerLeave}
-      style={{
-        transform: `perspective(1100px) rotateX(${tiltCss.rx.toFixed(2)}deg) rotateY(${tiltCss.ry.toFixed(2)}deg) scale(${(1 + bassPulse * 0.022).toFixed(4)})`,
-      }}
       title="点击或拖拽唱片沟槽可任意调进度 · 点击中心圆标播放/暂停"
     >
       <canvas ref={canvasRef} className="vinyl-deck-canvas" />
