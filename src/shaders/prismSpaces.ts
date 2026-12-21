@@ -144,11 +144,11 @@ vec3 boostVibrance(vec3 c, float sat) {
   return clamp(mix(vec3(luma), c, sat), 0.0, 1.2);
 }
 
-// Interactive prismatic shockwave ripples triggered by canvas clicks
+// Interactive dual-harmonic prismatic optical shockwaves triggered by canvas clicks
 vec3 evalRipples(vec2 uv, float aspect) {
   vec3 sum = vec3(0.0);
-  vec3 acc = governColor(u_accent, 0.82);
-  vec3 sec = governColor(u_secondary, 0.56);
+  vec3 acc = governColor(u_accent, 0.84);
+  vec3 sec = governColor(u_secondary, 0.58);
   for (int i = 0; i < 4; i++) {
     vec4 rp = u_ripples[i];
     if (rp.w < 0.5) continue;
@@ -156,14 +156,28 @@ vec3 evalRipples(vec2 uv, float aspect) {
     if (age > 2.2) continue;
     vec2 d = (uv - rp.xy) * vec2(aspect, 1.0);
     float dist = length(d);
-    float radius = age * 0.76;
-    float fade = exp(-age * 1.65) * smoothstep(0.0, 0.05, age);
-    float rRing = exp(-pow((dist - (radius + 0.013)) * 34.0, 2.0));
-    float gRing = exp(-pow((dist - radius) * 38.0, 2.0));
-    float bRing = exp(-pow((dist - (radius - 0.013)) * 34.0, 2.0));
-    vec3 prismRing = vec3(rRing, gRing, bRing) * mix(acc, vec3(0.95), 0.35);
-    float mist = exp(-pow((dist - radius) * 11.0, 2.0)) * 0.22;
-    sum += (prismRing * 0.82 + mix(sec, acc, 0.5) * mist) * fade;
+    float ang = atan(d.y, d.x);
+    float radius = pow(max(age, 0.0001), 0.82) * 0.72;
+    float fade = exp(-age * 1.55) * smoothstep(0.0, 0.045, age);
+
+    // Subtle angular caustic shimmer along the expanding liquid-prism wavefront
+    float caustic = 0.84 + 0.16 * sin(ang * 10.0 - age * 5.2 + float(i) * 1.7);
+    float disp = 0.014 * (0.65 + age * 0.35);
+    float rRing = exp(-pow((dist - (radius + disp)) * 34.0, 2.0));
+    float gRing = exp(-pow((dist -  radius        ) * 38.0, 2.0));
+    float bRing = exp(-pow((dist - (radius - disp)) * 34.0, 2.0));
+    vec3 prismRing = vec3(rRing, gRing, bRing) * mix(acc, vec3(1.06, 1.04, 1.02), 0.42) * caustic;
+
+    // Secondary trailing harmonic echo ripple
+    float echoR = radius * 0.72;
+    float echoRing = exp(-pow((dist - echoR) * 44.0, 2.0)) * 0.42 * smoothstep(0.08, 0.25, age);
+    float mist = exp(-pow((dist - radius) * 12.0, 2.0)) * 0.22;
+
+    // Tactile birth optical spark right at tap point
+    float birthFlash = exp(-dist * dist * 160.0) * exp(-age * 14.0) * 0.85;
+
+    sum += (prismRing * 0.84 + mix(sec, acc, 0.55) * (mist + echoRing)) * fade
+         + mix(acc, vec3(1.2), 0.55) * birthFlash;
   }
   return sum;
 }
@@ -218,15 +232,21 @@ vec3 finishSceneOutput(vec3 col, vec2 p, vec2 uv, float aspect) {
   vec3 acc = governColor(u_accent, 0.80);
 
   if (u_transition > 0.004) {
-    float pos = 1.0 - u_transition;
-    float wave = exp(-pow((uv.x - pos) * 5.2, 2.0));
-    col += mix(sec, acc, 0.6) * wave * u_transition * 0.55;
+    // Cinematic diagonal prismatic lens sweep across the stage on track or space change
+    float sweepCoord = uv.x * 0.84 + uv.y * 0.24;
+    float pos = (1.0 - u_transition) * 1.12;
+    float trFade = sin(clamp(u_transition, 0.0, 1.0) * PI) * 0.65;
+    float wR = exp(-pow((sweepCoord - (pos + 0.024)) * 6.2, 2.0));
+    float wG = exp(-pow((sweepCoord -  pos         ) * 6.8, 2.0));
+    float wB = exp(-pow((sweepCoord - (pos - 0.024)) * 6.2, 2.0));
+    vec3 prismSweep = vec3(wR, wG, wB) * mix(mix(sec, acc, 0.6), vec3(1.12, 1.10, 1.08), 0.35);
+    col += prismSweep * trFade * 0.52;
   }
 
   // Subtle architectural inner glass edge luminescence
   vec2 edgeD = min(uv, 1.0 - uv);
   float minEdge = min(edgeD.x * aspect, edgeD.y);
-  col += mix(sec, acc, 0.52) * exp(-minEdge * 28.0) * (0.12 + u_bass * 0.14 + u_beat * 0.12);
+  col += mix(sec, acc, 0.52) * exp(-minEdge * 30.0) * (0.11 + u_bass * 0.13 + u_beat * 0.11);
 
   if (u_hdrMode > 0.5) {
     // Soft headroom clamp (0..1.35) so RGBA8 FBO preserves clean shadows + crisp bright peaks
@@ -1328,7 +1348,7 @@ void main() {
 }
 `;
 
-/** Pass 4: Fast Cinema Composite — Scene + Governed Selective Bloom + ACES + Micro-Grain */
+/** Pass 4: Cinema Composite — Scene + Anamorphic Selective Bloom + ACES + Anti-Banding Filmic Dither */
 export const POST_COMPOSITE_FRAG = `#version 300 es
 precision highp float;
 in vec2 v_uv;
@@ -1353,28 +1373,37 @@ void main() {
   float aspect = u_res.x / max(u_res.y, 1.0);
   vec2 p = (uv - 0.5) * vec2(aspect, 1.0);
 
-  // Subtle edge optical chromatic kiss (only 3 fast taps)
+  // Subtle edge optical lens chromatic kiss (3 fast taps)
   vec2 fromCenter = uv - 0.5;
-  float caAmt = (0.0012 + u_beat * 0.0016 + u_transition * 0.0035) * dot(fromCenter, fromCenter);
+  float caAmt = (0.0012 + u_beat * 0.0016 + u_transition * 0.0042) * dot(fromCenter, fromCenter);
   float r = texture(u_sceneTex, clamp(uv + fromCenter * caAmt, 0.001, 0.999)).r;
   float g = texture(u_sceneTex, uv).g;
   float b = texture(u_sceneTex, clamp(uv - fromCenter * caAmt, 0.001, 0.999)).b;
   // Unpack gentle 0.85 scene scaling back to crisp linear contrast
   vec3 scene = vec3(r, g, b) * 1.15;
 
-  // Hard-governed selective bloom so high-energy bright songs NEVER fog out or blind!
-  vec3 bloom = min(texture(u_bloomTex, uv).rgb, vec3(0.45));
+  // Hard-governed selective bloom + ultra-subtle horizontal anamorphic Leica/cinema streak on bright peaks!
+  vec3 bloomCenter = texture(u_bloomTex, uv).rgb;
+  vec3 bloomStreak = (
+    texture(u_bloomTex, clamp(uv + vec2(0.016, 0.0), 0.002, 0.998)).rgb +
+    texture(u_bloomTex, clamp(uv - vec2(0.016, 0.0), 0.002, 0.998)).rgb
+  ) * 0.5;
+  // Delicate cool-to-warm anamorphic flare tint strictly on the sharpest specular glints
+  vec3 anamorphic = bloomStreak * vec3(0.92, 0.98, 1.12) * 0.24;
+  vec3 bloom = min(bloomCenter + anamorphic, vec3(0.48));
   vec3 col = scene + bloom * u_bloomStrength;
 
   // Filmic ACES Tone Mapping
   col = (col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14);
   col = clamp(col, 0.0, 1.0);
 
-  // Deep gallery vignette
-  float vig = smoothstep(1.60, 0.28, length(p));
-  col *= mix(0.56, 1.0, vig);
+  // Refined deep gallery vignette
+  float vig = smoothstep(1.64, 0.28, length(p));
+  col *= mix(0.58, 1.0, vig);
 
-  float grain = (hash12(gl_FragCoord.xy + fract(u_time) * 29.0) - 0.5) * 0.013;
-  outColor = vec4(max(col + grain, 0.0), 1.0);
+  // Triangular-PDF filmic micro-dither completely eliminates 8-bit darkroom gradient banding
+  float tShift = fract(u_time) * 29.0;
+  float dither = (hash12(gl_FragCoord.xy + tShift) + hash12(gl_FragCoord.xy + tShift + 17.3) - 1.0) * 0.0085;
+  outColor = vec4(max(col + dither, 0.0), 1.0);
 }
 `;

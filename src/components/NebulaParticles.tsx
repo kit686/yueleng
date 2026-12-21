@@ -20,18 +20,45 @@ interface StarParticle {
   tint: number; // 0 = secondary, 1 = accent, 2 = warm ivory spark
 }
 
-function paintBokehSprite(canvas: HTMLCanvasElement, r: number, g: number, b: number) {
+function paintBokehSprite(canvas: HTMLCanvasElement, r: number, g: number, b: number, withStarGlint = false) {
   const s = canvas.width;
   const half = s / 2;
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   ctx.clearRect(0, 0, s, s);
+
+  // Authentic camera-lens optical bokeh disc: glowing pearl center + subtle spherical-aberration aperture halo
   const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
-  grad.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0.95)`);
-  grad.addColorStop(0.36, `rgba(${r}, ${g}, ${b}, 0.42)`);
-  grad.addColorStop(1, "rgba(0, 0, 0, 0)");
+  grad.addColorStop(0.0, `rgba(255, 253, 248, 0.94)`);
+  grad.addColorStop(0.18, `rgba(${r}, ${g}, ${b}, 0.78)`);
+  grad.addColorStop(0.48, `rgba(${r}, ${g}, ${b}, 0.22)`);
+  grad.addColorStop(0.72, `rgba(${r}, ${g}, ${b}, 0.16)`);
+  grad.addColorStop(0.84, `rgba(${r}, ${g}, ${b}, 0.04)`);
+  grad.addColorStop(1.0, "rgba(0, 0, 0, 0)");
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, s, s);
+
+  // Delicate 4-point optical diffraction star-cross on ivory diamond motes
+  if (withStarGlint) {
+    ctx.save();
+    ctx.translate(half, half);
+    const drawRay = (rot: number) => {
+      ctx.save();
+      ctx.rotate(rot);
+      const rg = ctx.createLinearGradient(-half * 0.85, 0, half * 0.85, 0);
+      rg.addColorStop(0, "rgba(255, 255, 255, 0)");
+      rg.addColorStop(0.45, `rgba(${r}, ${g}, ${b}, 0.42)`);
+      rg.addColorStop(0.5, "rgba(255, 255, 255, 0.88)");
+      rg.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, 0.42)`);
+      rg.addColorStop(1, "rgba(255, 255, 255, 0)");
+      ctx.fillStyle = rg;
+      ctx.fillRect(-half * 0.85, -0.8, half * 1.7, 1.6);
+      ctx.restore();
+    };
+    drawRay(0);
+    drawRay(Math.PI / 2);
+    ctx.restore();
+  }
 }
 
 /**
@@ -75,14 +102,14 @@ export function NebulaParticles({ telemetryRef, space }: NebulaParticlesProps) {
       tint: i % 5 === 0 ? 2 : i % 2,
     }));
 
-    // 3 reusable 32x32 cached offscreen bokeh sprite canvases (40x faster than per-particle gradients!)
+    // 3 reusable 48x48 cached offscreen optical bokeh sprite canvases (zero per-frame allocation!)
     const sprites = [0, 1, 2].map(() => {
       const c = document.createElement("canvas");
-      c.width = 32;
-      c.height = 32;
+      c.width = 48;
+      c.height = 48;
       return c;
     });
-    paintBokehSprite(sprites[2], 255, 250, 242);
+    paintBokehSprite(sprites[2], 255, 250, 242, true);
     let lastTintKey = "";
 
     let raf = 0;
@@ -143,7 +170,7 @@ export function NebulaParticles({ telemetryRef, space }: NebulaParticlesProps) {
         paintBokehSprite(sprites[1], aR, aG, aB);
       }
 
-      const activeCount = mode === "nebula" ? MAX_COUNT : 32;
+      const activeCount = mode === "nebula" ? 112 : 34;
       const speedBoost = mode === "nebula"
         ? 1.0 + tel.bass * 3.0 + tel.energy * 1.5
         : 0.30 + tel.energy * 0.55;
@@ -192,7 +219,7 @@ export function NebulaParticles({ telemetryRef, space }: NebulaParticlesProps) {
         const twinkle = 0.55 + 0.45 * Math.sin(t * 2.6 + pt.phase);
         const depthFade = Math.min(1, (1.85 - pt.z) * 0.85) * Math.min(1, (pt.z - 0.12) * 3.0);
         const alpha =
-          (mode === "nebula" ? 0.50 : 0.24) *
+          (mode === "nebula" ? 0.44 : 0.25) *
           twinkle *
           depthFade *
           (0.65 + specVal * 0.70 + tel.treble * 0.30);
