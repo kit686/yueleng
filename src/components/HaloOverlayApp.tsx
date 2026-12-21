@@ -242,7 +242,7 @@ export function HaloOverlayApp() {
       gl.deleteShader(fs);
       gl.deleteBuffer(buf);
     };
-  }, []);
+  }, [EDGE_HALO_FRAG]);
 
   return (
     <>
