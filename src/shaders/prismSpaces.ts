@@ -822,52 +822,52 @@ void main() {
   float radialRefract = cos(wavePhase) * rippleEnv * (0.010 + u_bass * 0.012 + u_beat * 0.008);
   vec2 radialDir = dv / max(r, 0.001);
 
-  // 2. Full-Resolution Fluid Album Cover Ambient Reflection on Dark Gallery Wall
+  // 2. Full-Resolution Fluid Album Cover Ambient Reflection on Deep Darkroom Gallery Wall
   float q = fbm(p * 1.05 + vec2(t * 0.18, -t * 0.14));
-  vec3 col = mix(vec3(0.013, 0.014, 0.021), pri * 0.74, 0.80);
+  vec3 col = mix(vec3(0.010, 0.011, 0.017), pri * 0.64, 0.78);
 
   if (u_hasCover > 0.5) {
     vec2 coverScale = aspect >= 1.0 ? vec2(1.0, 1.0 / aspect) : vec2(aspect, 1.0);
     vec2 baseCovUv = (uv - 0.5) * coverScale * 0.90 + 0.5 - mOff * 0.022 + radialDir * radialRefract;
     vec3 fluidCov = sampleFluidCoverMesh(uv * 0.86 + 0.07 + radialDir * radialRefract * 0.7, u_time * 0.28);
-    vec3 softCov = governColor(boostVibrance(mix(sampleCoverFast(baseCovUv), fluidCov, 0.62), 1.28), 0.46);
-    col = mix(col, softCov * 0.54, 0.64);
+    vec3 softCov = governColor(boostVibrance(mix(sampleCoverFast(baseCovUv), fluidCov, 0.62), 1.28), 0.44);
+    col = mix(col, softCov * 0.48, 0.62);
   } else {
-    col = mix(col, sec * 0.56, smoothstep(0.18, 0.90, q) * 0.56);
+    col = mix(col, sec * 0.42, smoothstep(0.18, 0.90, q) * 0.52);
   }
 
-  // 3. 3D Architectural Acoustic Wall Slats (cylindrical lighting facing both spotlight & turntable glow!)
+  // 3. 3D Architectural Acoustic Wall Slats (deep walnut/obsidian listening lounge with grazing spotlight!)
   float slatCount = clamp(floor(u_res.x / 24.0), 32.0, 68.0);
   float slatCoord = uv.x * slatCount + mOff.x * 0.35;
   float slatLocal = fract(slatCoord) * 2.0 - 1.0; // -1..+1 across each acoustic rib
-  float slatMask = smoothstep(0.96, 0.78, abs(slatLocal)); // recessed dark acoustic felt groove between slats
+  float slatMask = smoothstep(0.96, 0.76, abs(slatLocal)); // recessed dark acoustic felt groove between slats
   float slatNx = slatLocal * 0.78;
   float slatNz = sqrt(max(1.0 - slatNx * slatNx, 0.12));
   vec3 slatN = normalize(vec3(slatNx, 0.0, slatNz));
 
   // Directional grazing illumination from the turntable's luminous rim onto every slat bevel!
   vec3 toDeck = normalize(vec3(vinylCenter.x - p.x, (vinylCenter.y - p.y) * 0.5, 0.55));
-  float deckSlatLit = max(dot(slatN, toDeck), 0.0) * exp(-r * 1.15);
+  float deckSlatLit = max(dot(slatN, toDeck), 0.0) * exp(-r * 1.35);
   // Overhead gallery track spotlight grazing the slats
   vec3 toSpot = normalize(vec3((vinylCenter.x - 0.18) - p.x, 0.85 - p.y, 0.65));
-  float spotSlatLit = pow(max(dot(slatN, toSpot), 0.0), 3.0) * smoothstep(-0.65, 0.65, p.y);
+  float spotSlatLit = pow(max(dot(slatN, toSpot), 0.0), 4.0) * smoothstep(-0.65, 0.65, p.y);
 
   // Deep shadow inside felt grooves + warm brushed highlight along rounded wood/obsidian slat ridges
-  col *= mix(0.62, 1.06, slatMask);
-  col += mix(sec, acc, 0.52) * deckSlatLit * slatMask * (0.12 + u_bass * 0.12 + u_beat * 0.10);
-  col += mix(vec3(1.02, 0.98, 0.92), acc, 0.32) * spotSlatLit * slatMask * (0.065 + u_treble * 0.045);
+  col *= mix(0.46, 1.02, slatMask);
+  col += mix(sec, acc, 0.52) * deckSlatLit * slatMask * (0.095 + u_bass * 0.10 + u_beat * 0.085);
+  col += mix(vec3(1.02, 0.97, 0.90), acc, 0.30) * spotSlatLit * slatMask * (0.055 + u_treble * 0.040);
 
-  // 4. Sculpted Turntable Aura Pool + Dispersive Optical Concentric Soundwave Ripples
-  float pool = exp(-r * r * (2.15 - u_bass * 0.45));
-  col += mix(sec, acc, 0.48) * pool * (0.26 + u_bloom * 0.18 + u_beat * 0.20);
+  // 4. Sculpted Turntable Aura Pool + Whisper-Fine Optical Concentric Soundwave Ripples
+  float pool = exp(-r * r * (2.35 - u_bass * 0.45));
+  col += mix(sec, acc, 0.48) * pool * (0.22 + u_bloom * 0.16 + u_beat * 0.18);
 
-  // Subtle physical RGB prismatic chromatic split across the expanding vinyl soundwaves!
-  float dispR = 0.012 * (0.6 + u_bass + u_beat * 0.6);
-  float ringR = pow(max(0.0, sin((r - dispR) * 24.0 - u_time * 2.85 - sp * 2.1)), 12.0);
-  float ringG = pow(max(0.0, sin( r          * 24.0 - u_time * 2.85 - sp * 2.1)), 12.0);
-  float ringB = pow(max(0.0, sin((r + dispR) * 24.0 - u_time * 2.85 - sp * 2.1)), 12.0);
-  vec3 prismRing = vec3(ringR, ringG, ringB) * mix(acc, vec3(1.16, 1.12, 1.06), 0.42);
-  col += prismRing * rippleEnv * (0.28 + u_bass * 0.34 + sp * 0.32 + u_beat * 0.20);
+  // Razor-delicate optical concentric acoustic ripples with whisper-subtle prism edge dispersion (never thick rainbow!)
+  float dispR = 0.0046 * (0.55 + u_bass * 0.85 + u_beat * 0.55);
+  float ringR = pow(max(0.0, sin((r - dispR) * 28.0 - u_time * 2.65 - sp * 1.9)), 24.0);
+  float ringG = pow(max(0.0, sin( r          * 28.0 - u_time * 2.65 - sp * 1.9)), 24.0);
+  float ringB = pow(max(0.0, sin((r + dispR) * 28.0 - u_time * 2.65 - sp * 1.9)), 24.0);
+  vec3 prismRing = vec3(ringR, ringG, ringB) * mix(acc, vec3(1.12, 1.08, 1.02), 0.46);
+  col += prismRing * rippleEnv * (0.18 + u_bass * 0.32 + sp * 0.28 + u_beat * 0.18);
 
   // Delicate acoustic caustics shimmering softly around the platter's outer perimeter
   float deckCaust = opticalCaustics(dv * 3.4 + vec2(t * 0.15, -t * 0.12), u_time * 0.45);
