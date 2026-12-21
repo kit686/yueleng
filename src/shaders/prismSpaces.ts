@@ -27,7 +27,7 @@ export const VISUAL_SPACES: VisualSpaceMeta[] = [
     id: "nebula",
     labelZh: "声学星海",
     labelEn: "NEBULA",
-    desc: "GPU 实时历史声浪海洋 · 卷曲极光与景深星尘",
+    desc: "全域流体封面 · 光学折射声浪海与景深星尘",
     hotkey: "3",
   },
   {
@@ -591,83 +591,280 @@ void main() {
 `;
 
 // ============================================================================
-// SPACE 3: ACOUSTIC NEBULA 3.1 — Fast 20-Layer GPU Time-History Soundwave Ocean
+// SPACE 3: ACOUSTIC NEBULA 4.0 — Full-Bleed Fluid Cover × Refractive Prism-Silk Ocean
 // ============================================================================
 export const ACOUSTIC_NEBULA_FRAG = `${SHARED_GLSL_HEADER}
+
+// Silky panoramic spectrum-history sampler (stays musically alive edge-to-edge, never clamps flat)
+float sampleOceanWave(float x, float age, float t) {
+  float cx = clamp(x, 0.0, 1.0);
+  float sym = abs(cx * 2.0 - 1.0);
+  // Curved mapping keeps active bass/mid/treble energy distributed across full width
+  float tx = clamp(pow(max(sym, 0.0001), 0.84) * 0.72 + 0.02, 0.02, 0.78);
+  float ty = clamp(age, 0.01, 0.99);
+  float hMain = texture(u_historyTex, vec2(tx, ty)).r;
+  // Subtle asymmetric cross-band weave so left and right wings breathe organically
+  float asymTx = clamp(fract(cx * 0.76 + 0.12) * 0.62 + 0.04, 0.02, 0.78);
+  float hAsym = texture(u_historyTex, vec2(asymTx, ty)).r;
+
+  float swellA = 0.5 + 0.5 * sin(cx * 5.2 - t * 0.82 + age * 4.5 + u_seed * 2.1);
+  float swellB = 0.5 + 0.5 * cos(cx * 8.4 + t * 0.58 - age * 6.0 + u_seed * 1.3);
+  float liquidSwell = (swellA * 0.64 + swellB * 0.36) * (0.12 + u_bass * 0.10);
+  return mix(hMain, hAsym, 0.24) * 0.94 + liquidSwell;
+}
+
+// Smooth instantaneous live spectrum sampler for foreground hero harmonic silk ribbons
+float sampleLiveSilk(float x) {
+  float cx = clamp(x, 0.0, 1.0);
+  float sym = abs(cx * 2.0 - 1.0);
+  float pos = clamp(pow(max(sym, 0.0001), 0.86) * 0.74 + 0.02, 0.02, 0.78);
+  float idx = pos * 63.0;
+  int i0 = int(floor(idx));
+  int im1 = max(i0 - 1, 0);
+  int ip1 = min(i0 + 1, 63);
+  int ip2 = min(i0 + 2, 63);
+  float f = fract(idx);
+  float c0 = mix(u_spectrum[i0], u_spectrum[ip1], f);
+  float cL = mix(u_spectrum[im1], u_spectrum[i0], f);
+  float cR = mix(u_spectrum[ip1], u_spectrum[ip2], f);
+  return cL * 0.24 + c0 * 0.52 + cR * 0.24;
+}
 
 void main() {
   vec2 uv = v_uv;
   float aspect = u_res.x / max(u_res.y, 1.0);
   vec2 p = (uv - 0.5) * vec2(aspect, 1.0);
-  vec2 mOff = (u_mouse - 0.5);
+  vec2 mOff = u_mouse - 0.5;
   float t = u_time;
 
-  vec3 pri = governColor(u_primary, 0.16);
-  vec3 sec = governColor(u_secondary, 0.44);
-  vec3 acc = governColor(u_accent, 0.74);
+  vec3 pri = governColor(u_primary, 0.18);
+  vec3 sec = governColor(u_secondary, 0.46);
+  vec3 acc = governColor(u_accent, 0.76);
 
-  // 1. Deep Cosmic Curl-Warped Aurora Sky (fast 2-pass warp)
-  vec2 skyP = p + mOff * vec2(0.18, 0.10);
-  vec2 warp1 = vec2(
-    fbm(skyP * 1.35 + vec2(t * 0.10, -t * 0.08)),
-    fbm(skyP * 1.35 + vec2(-t * 0.09, t * 0.12) + vec2(4.2, 1.8))
-  );
-  float neb = fbm(skyP * 1.55 + 1.35 * warp1);
+  // 1. Continuous Optical Wave-Slope Field (refracts the full-bleed cover like liquid crystal!)
+  float oceanField = smoothstep(0.84, 0.08, uv.y);
+  float contDepth = clamp((0.68 - uv.y) / 0.68, 0.0, 1.0);
+  float contAge = pow(max(contDepth, 0.0001), 0.86) * 0.90;
+  float cWL = sampleOceanWave(uv.x - 0.028, contAge, t);
+  float cWR = sampleOceanWave(uv.x + 0.028, contAge, t);
+  float cWPrev = sampleOceanWave(uv.x, max(0.01, contAge - 0.055), t);
+  vec2 waveGrad = vec2(cWR - cWL, (cWL + cWR) * 0.5 - cWPrev);
+  vec2 capillary = vec2(
+    sin(uv.y * 8.5 - t * 0.95 + uv.x * 3.0),
+    cos(uv.x * 7.2 + t * 0.75 - uv.y * 2.6)
+  ) * 0.0055;
+  vec2 refractVec = (waveGrad * (0.058 + u_bass * 0.036 + u_beat * 0.024) + capillary) * oceanField;
 
-  vec3 col = mix(vec3(0.010, 0.012, 0.022), pri * 0.72, 0.80);
-  col = mix(col, sec * 0.88, smoothstep(0.22, 0.88, neb + u_bloom * 0.16) * 0.58);
-  col += acc * smoothstep(0.56, 0.98, length(warp1) * 0.72 + u_treble * 0.22) * (0.16 + u_bloom * 0.16);
+  // 2. Seamless Full-Viewport Unified Fluid Album Cover Backdrop (ZERO split black bottom!)
+  vec2 skyP = p + mOff * vec2(0.14, 0.08);
+  vec2 flowWarp = vec2(
+    fbm(skyP * 1.15 + vec2(t * 0.085, -t * 0.068)),
+    fbm(skyP * 1.15 + vec2(-t * 0.075, t * 0.095) + vec2(3.7, 1.9))
+  ) - 0.5;
+
+  vec3 col;
+  vec3 localCoverTint;
 
   if (u_hasCover > 0.5) {
-    vec3 covNeb = sampleFluidCoverMesh(uv * 0.78 + 0.11 + warp1 * 0.05, u_time * 0.30);
-    col = mix(col, covNeb * 0.42, 0.26);
+    // Aspect-preserving full-bleed cover framing ("object-fit: cover") with subtle breathing drift
+    vec2 coverScale = aspect >= 1.0 ? vec2(1.0, 1.0 / aspect) : vec2(aspect, 1.0);
+    vec2 drift = vec2(sin(t * 0.13) * 0.016, cos(t * 0.10) * 0.013) - mOff * 0.030;
+    vec2 baseCoverUv = (uv - 0.5) * coverScale * 0.88 + 0.5 + drift;
+    vec2 covUv = baseCoverUv + flowWarp * 0.052 + refractVec;
+
+    // Silky 4-tap optical soft-focus + wave-slope chromatic refraction split (100% WebGL2 safe)
+    float blurR = 0.016 + 0.010 * smoothstep(0.0, 0.62, abs(uv.y - 0.52));
+    float chromaSplit = clamp(length(refractVec) * 0.42, 0.0, 0.024);
+    vec3 s0 = sampleCoverFast(covUv + vec2( blurR + chromaSplit,  blurR * 0.62));
+    vec3 s1 = sampleCoverFast(covUv + vec2(-blurR,                blurR * 0.82));
+    vec3 s2 = sampleCoverFast(covUv + vec2( blurR * 0.72,        -blurR));
+    vec3 s3 = sampleCoverFast(covUv + vec2(-blurR - chromaSplit, -blurR * 0.68));
+    vec3 softCover = (s0 + s1 + s2 + s3) * 0.25;
+
+    float chromaMix = clamp(chromaSplit * 26.0, 0.0, 0.62);
+    vec3 refractedCover = vec3(
+      mix(softCover.r, s0.r, chromaMix),
+      softCover.g,
+      mix(softCover.b, s3.b, chromaMix)
+    );
+
+    // Fuse with swirling liquid cover mesh for painterly full-screen continuity
+    vec3 fluidMesh = sampleFluidCoverMesh(uv * 0.84 + 0.08 + flowWarp * 0.055 + refractVec * 0.50, t * 0.22);
+    vec3 unifiedCover = mix(refractedCover, fluidMesh, 0.32);
+
+    vec3 richCover = governColor(boostVibrance(unifiedCover, 1.34), 0.46);
+    localCoverTint = governColor(boostVibrance(unifiedCover, 1.54), 0.80);
+
+    vec3 deepGround = mix(vec3(0.016, 0.018, 0.030), pri * 0.76, 0.72);
+    col = mix(deepGround, richCover, 0.88) * (0.84 + u_bloom * 0.10);
+  } else {
+    float neb = fbm(skyP * 1.45 + flowWarp * 1.65);
+    col = mix(vec3(0.014, 0.017, 0.030), pri * 0.82, 0.82);
+    col = mix(col, sec * 0.80, smoothstep(0.20, 0.88, neb + u_bloom * 0.14) * 0.64);
+    col += acc * smoothstep(0.54, 0.96, length(flowWarp + 0.5) * 0.76 + u_treble * 0.20) * (0.16 + u_bloom * 0.14);
+    localCoverTint = mix(sec, acc, 0.52);
   }
 
-  // Horizon Acoustic Sun Halo (restrained luminance so typography stays crisp!)
-  float horizonLine = 0.52 + mOff.y * 0.06;
-  vec2 sunDelta = vec2((uv.x - 0.5 - mOff.x * 0.08) * aspect, uv.y - horizonLine - 0.015);
-  float sunDist = length(sunDelta);
-  float sunCore = exp(-sunDist * sunDist * (30.0 - u_bass * 8.0)) * (0.48 + u_beat * 0.42);
-  float sunCorona = exp(-sunDist * 5.0) * (0.22 + u_bloom * 0.20 + u_beat * 0.16);
-  float dHor = abs(uv.y - horizonLine);
-  float horBand = exp(-dHor * 14.0) * (0.24 + u_bass * 0.20 + u_beat * 0.22);
+  // Gentle invisible-edge velvet reading pocket around the 44%-from-top Optical Poetry lyric center (uv.y ≈ 0.56)
+  float lyricPocket = exp(-pow((uv.x - 0.5) * 1.52, 2.0)) * exp(-pow((uv.y - 0.56) * 2.15, 2.0));
+  col *= mix(1.0, 0.68, lyricPocket);
 
-  col += mix(acc, vec3(1.15, 1.12, 1.08), 0.48) * sunCore;
-  col += mix(sec, acc, 0.60) * (sunCorona + horBand);
+  // Subtle refractive liquid-light caustics dancing gently across the cover surface
+  float caust = opticalCaustics(p * vec2(1.42, 2.05) + vec2(mOff.x * 0.22, -t * 0.11) + refractVec * 3.8, t * 0.52);
+  vec3 caustTint = mix(localCoverTint, mix(sec, acc, 0.52), 0.44);
+  col += caustTint * caust * oceanField * (0.045 + u_bass * 0.072 + u_bloom * 0.055 + u_beat * 0.055);
 
-  // 2. 20-Layer Real-Time GPU History Topographic Soundwave Ocean (fast & ultra-fluid!)
-  for (int i = 0; i < 20; i++) {
-    float fi = float(i) / 19.0;
-    float depth = mix(0.04, 1.0, fi * fi);
-    float baseY = mix(horizonLine + 0.015, 0.025, depth);
+  // 3. 9-Layer Volumetric Braided Glass-Silk Acoustic Ocean (NO black bottom, pure translucent silk depth!)
+  vec3 keyLight = normalize(vec3(mOff.x * 1.45 + sin(t * 0.34) * 0.38, 0.74, 0.60));
+  float dxCenter = uv.x - 0.5;
+  float sideFade = smoothstep(0.0, 0.065, uv.x) * smoothstep(1.0, 0.935, uv.x);
+  // Softly calm glare right behind the center active lyric line while keeping sweeping wings vivid
+  float lyricQuiet = 1.0 - 0.30 * exp(-pow(dxCenter * 2.10, 2.0)) * exp(-pow((uv.y - 0.54) * 5.0, 2.0));
 
-    float worldX = (uv.x - 0.5 - mOff.x * 0.20 * depth) * mix(2.65, 0.84, depth) + 0.5;
-    float histAge = pow(fi, 0.82) * 0.94;
-    float spHist = sampleHistory(worldX, histAge);
+  vec3 waveLightAccum = vec3(0.0);
 
-    float terrainNoise = vnoise(vec2(worldX * 5.4 + u_seed * 2.0, fi * 4.5 - t * 0.38)) * 0.28;
-    float amp = mix(0.050, 0.23, depth) * (0.76 + u_bass * 0.42 + u_beat * 0.22);
-    float ridgeY = baseY + (spHist * 0.86 + terrainNoise) * amp;
+  for (int i = 0; i < 9; i++) {
+    float fi = float(i) / 8.0;
+    float depth = pow(max(fi, 0.0001), 1.24);
+    float dirSign = (mod(float(i), 2.0) < 0.5) ? 1.0 : -1.0;
 
-    if (uv.y < ridgeY) {
-      float fillDark = mix(0.26, 0.76, depth);
-      vec3 valleyCol = mix(vec3(0.008, 0.010, 0.018), pri * 0.24, 0.75);
-      float subGlow = exp(-(ridgeY - uv.y) * 26.0) * spHist * 0.24;
-      col = mix(col, valleyCol, fillDark) + mix(sec, acc, 0.5) * subGlow * depth;
-    }
+    // Sweeping panoramic amphitheater curve with alternating braided currents (never monotonous parallel bars!)
+    float baseY = mix(0.55 + mOff.y * 0.035, 0.065, depth);
+    float arcLift = pow(abs(dxCenter) * 2.0, 2.0) * mix(0.032, 0.115, depth);
+    float braidWave = sin(uv.x * (3.4 + fi * 3.2) + dirSign * t * (0.62 + fi * 0.28) - fi * 2.5 + u_seed) * (0.015 + 0.014 * depth)
+                    + cos(uv.x * (6.2 + fi * 2.4) - dirSign * t * 0.48 + fi * 3.4) * (0.007 + 0.008 * depth);
 
-    float dRidge = abs(uv.y - ridgeY);
-    float thickness = mix(0.0012, 0.0025, depth);
-    float lineCore = exp(-(dRidge * dRidge) / (thickness * thickness));
-    float lineMist = exp(-(dRidge * dRidge) / (thickness * thickness * 38.0)) * 0.30;
+    float wx = 0.5 + (dxCenter - mOff.x * 0.12 * (0.28 + depth)) * mix(1.04, 0.78, depth);
+    float histAge = pow(max(fi, 0.0001), 0.86) * 0.88;
 
-    float depthFade = smoothstep(0.0, 0.14, fi) * mix(0.45, 1.18, depth);
-    float sideFade = smoothstep(0.0, 0.09, uv.x) * smoothstep(1.0, 0.91, uv.x);
-    vec3 ridgeCol = mix(sec, acc, clamp(spHist * 0.92 + fi * 0.28, 0.0, 1.0));
-    ridgeCol = mix(ridgeCol, vec3(1.18, 1.15, 1.10), clamp(spHist * 0.60 + u_treble * 0.28, 0.0, 0.78));
+    // 2-tap silky sample gives both smooth wave amplitude AND analytical slope!
+    float eL = sampleOceanWave(wx - 0.024, histAge, t);
+    float eR = sampleOceanWave(wx + 0.024, histAge, t);
+    float spHist = (eL + eR) * 0.5;
+    float slope = (eR - eL) * 22.0;
 
-    col += ridgeCol * (lineCore * 0.95 + lineMist * 0.40) * depthFade * sideFade * (0.40 + spHist * 0.78 + u_bloom * 0.18);
+    float amp = mix(0.055, 0.185, depth) * (0.76 + u_bass * 0.46 + u_beat * 0.25);
+    float ridgeY = baseY + arcLift + braidWave + spHist * amp;
+    float dy = uv.y - ridgeY;
+
+    // Seamless mist fade-in at far horizon + sculptural presence through mid & foreground
+    float depthFade = smoothstep(0.0, 0.26, fi) * mix(0.45, 1.16, depth);
+    float energy = 0.38 + spHist * 0.84 + u_bloom * 0.18;
+
+    // Harmonious cover-born + palette + thin-film prism iridescence
+    vec3 palCol = mix(sec, acc, clamp(spHist * 0.82 + fi * 0.36, 0.0, 1.0));
+    vec3 baseTint = mix(palCol, localCoverTint, u_hasCover > 0.5 ? 0.58 : 0.0);
+    vec3 irid = 0.52 + 0.48 * cos(vec3(0.0, 2.094, 4.188) + fi * 3.3 + uv.x * 2.9 + slope * 1.6 - t * 0.48);
+    float iridAmt = clamp(0.18 + abs(slope) * 0.18 + u_treble * 0.16 + u_beat * 0.12, 0.0, 0.46);
+    vec3 ribbonCol = governColor(mix(baseTint, irid, iridAmt), 0.84);
+
+    // (a) Volumetric Translucent Silk-Organza Curtain beneath crest (100% see-through to full cover!)
+    float belowDist = max(0.0, -dy);
+    float veilDepth = mix(0.040, 0.095, depth);
+    float silkRipple = 0.78 + 0.22 * sin(belowDist * 88.0 - t * 2.1 + uv.x * 7.5 + fi * 4.0);
+    float veilMask = exp(-belowDist / veilDepth) * smoothstep(0.004, -0.006, dy);
+    // Feather-light tinted glass depth cushion so overlapping ribbons have tactile 3D parallax without darkening cover
+    col *= 1.0 - veilMask * mix(0.04, 0.12, depth) * depthFade * sideFade;
+    waveLightAccum += ribbonCol * veilMask * silkRipple * depthFade * sideFade * (0.075 + spHist * 0.145) * lyricQuiet;
+
+    // (b) Subtle upper glass-meniscus lip sheen right above crest
+    float aboveSheen = exp(-max(0.0, dy) / (0.009 + 0.007 * depth)) * smoothstep(-0.002, 0.004, dy);
+    waveLightAccum += mix(ribbonCol, vec3(1.05), 0.25) * aboveSheen * depthFade * sideFade * (0.045 + spHist * 0.065) * lyricQuiet;
+
+    // (c) Physical RGB prismatic dispersion glass rim along the luminous crest
+    float thick = mix(0.0020, 0.0038, depth) * (0.85 + spHist * 0.46);
+    float disp = mix(0.0006, 0.0028, depth) * (0.58 + spHist * 0.85 + u_beat * 0.45);
+    float coreR = exp(-pow((dy - disp) / thick, 2.0));
+    float coreG = exp(-pow( dy         / thick, 2.0));
+    float coreB = exp(-pow((dy + disp) / thick, 2.0));
+    vec3 dispCore = vec3(coreR, coreG, coreB);
+
+    float haloW = thick * mix(6.0, 7.6, depth);
+    float halo = exp(-pow(dy / haloW, 2.0));
+
+    // (d) Dynamic directional liquid-glass specular glint driven by wave slope & cursor light
+    vec3 wNorm = normalize(vec3(-slope * 0.64, 1.0, 0.46));
+    float spec = pow(max(dot(wNorm, keyLight), 0.0), 9.0) * smoothstep(0.06, 0.58, spHist + abs(slope) * 0.28);
+    vec3 specCol = mix(ribbonCol, vec3(1.18, 1.15, 1.12), 0.62);
+
+    vec3 crestLight = (dispCore * mix(ribbonCol, vec3(1.10, 1.08, 1.05), 0.24) * 0.52
+                     + ribbonCol * halo * 0.22
+                     + specCol * coreG * spec * 0.72) * depthFade * sideFade * energy * lyricQuiet;
+    waveLightAccum += crestLight;
   }
+
+  // 4. Tri-Braided Live Harmonic Silk-Glass Currents + Prismatic Crossing Caustics
+  float liveL = sampleLiveSilk(uv.x - 0.022);
+  float liveR = sampleLiveSilk(uv.x + 0.022);
+  float liveE = (liveL + liveR) * 0.5;
+  float liveSlope = (liveR - liveL) * 24.0;
+  float liveArc = pow(abs(dxCenter) * 2.0, 2.0) * 0.088;
+
+  // Current 1: Sculptural primary liquid-prism tide with lush translucent aurora body
+  float heroY1 = 0.255 + liveArc
+               + sin(uv.x * 4.8 - t * 1.15 + u_seed) * (0.026 + u_bass * 0.024)
+               + cos(uv.x * 2.6 + t * 0.65) * 0.014
+               + liveE * (0.105 + u_bass * 0.058 + u_beat * 0.038);
+  float dH1 = uv.y - heroY1;
+  float dispH1 = 0.0032 * (0.65 + liveE + u_beat * 0.55);
+  vec3 heroCore1 = vec3(
+    exp(-pow((dH1 - dispH1) / 0.0038, 2.0)),
+    exp(-pow( dH1           / 0.0035, 2.0)),
+    exp(-pow((dH1 + dispH1) / 0.0038, 2.0))
+  );
+  float heroHalo1 = exp(-pow(dH1 / 0.036, 2.0));
+  float heroSilk1 = 0.76 + 0.24 * sin(max(0.0, -dH1) * 76.0 - t * 2.6 + uv.x * 6.0);
+  float heroVeil1 = exp(-max(0.0, -dH1) / 0.095) * smoothstep(0.005, -0.008, dH1) * heroSilk1;
+  vec3 heroIrid1 = 0.54 + 0.46 * cos(vec3(0.0, 2.094, 4.188) + uv.x * 3.5 + liveSlope * 1.5 - t * 0.85);
+  vec3 heroTint1 = governColor(mix(mix(acc, localCoverTint, u_hasCover > 0.5 ? 0.54 : 0.0), heroIrid1, 0.36), 0.90);
+
+  waveLightAccum += (heroCore1 * mix(heroTint1, vec3(1.16, 1.14, 1.10), 0.30) * 0.70
+                   + heroTint1 * heroHalo1 * 0.26
+                   + heroTint1 * heroVeil1 * (0.15 + liveE * 0.20)) * sideFade * (0.50 + liveE * 0.72 + u_beat * 0.26);
+
+  // Current 2: Braided counter-phase harmonic silk sheet weaving across Current 1
+  float heroY2 = 0.295 + liveArc * 0.88
+               + sin(uv.x * 5.6 + t * 1.32 - u_seed * 1.4 + 1.8) * (0.030 + u_mid * 0.022)
+               - cos(uv.x * 3.1 - t * 0.78) * 0.015
+               + liveE * (0.082 + u_mid * 0.052 + u_treble * 0.030);
+  float dH2 = uv.y - heroY2;
+  float dispH2 = 0.0026 * (0.60 + u_mid + liveE * 0.75);
+  vec3 heroCore2 = vec3(
+    exp(-pow((dH2 - dispH2) / 0.0030, 2.0)),
+    exp(-pow( dH2           / 0.0028, 2.0)),
+    exp(-pow((dH2 + dispH2) / 0.0030, 2.0))
+  );
+  float heroHalo2 = exp(-pow(dH2 / 0.028, 2.0));
+  float heroVeil2 = exp(-max(0.0, -dH2) / 0.072) * smoothstep(0.004, -0.007, dH2);
+  vec3 heroTint2 = governColor(mix(mix(sec, localCoverTint, u_hasCover > 0.5 ? 0.48 : 0.0), heroIrid1.brg, 0.42), 0.88);
+
+  waveLightAccum += (heroCore2 * mix(heroTint2, vec3(1.18, 1.15, 1.12), 0.34) * 0.62
+                   + heroTint2 * heroHalo2 * 0.20
+                   + heroTint2 * heroVeil2 * (0.11 + liveE * 0.15)) * sideFade * lyricQuiet * (0.44 + liveE * 0.68 + u_mid * 0.28);
+
+  // Current 3: Delicate gossamer treble prism filament sparkling high along the braid
+  float heroY3 = 0.355 + liveArc * 0.72
+               + cos(uv.x * 8.2 - t * 1.65 + u_seed * 2.2) * (0.018 + u_treble * 0.018)
+               + liveE * (0.064 + u_treble * 0.048);
+  float dH3 = uv.y - heroY3;
+  float dispH3 = 0.0018 * (0.55 + u_treble + liveE * 0.6);
+  vec3 heroCore3 = vec3(
+    exp(-pow((dH3 - dispH3) / 0.0019, 2.0)),
+    exp(-pow( dH3           / 0.0018, 2.0)),
+    exp(-pow((dH3 + dispH3) / 0.0019, 2.0))
+  );
+  vec3 heroTint3 = governColor(mix(acc, heroIrid1.gbr, 0.46), 0.90);
+  waveLightAccum += heroCore3 * mix(heroTint3, vec3(1.18, 1.16, 1.12), 0.45) * 0.48 * sideFade * lyricQuiet * (0.36 + liveE * 0.60 + u_treble * 0.42);
+
+  // Luminous Prismatic Interference Pearl Glow wherever Current 1 & Current 2 cross!
+  float crossGap = abs(heroY1 - heroY2);
+  float crossMidY = (heroY1 + heroY2) * 0.5;
+  float crossGlow = exp(-pow(crossGap / 0.020, 2.0)) * exp(-pow((uv.y - crossMidY) / 0.036, 2.0));
+  waveLightAccum += mix(heroTint1 + heroTint2, vec3(1.22, 1.18, 1.14), 0.45) * 0.30 * crossGlow * sideFade * (0.45 + liveE * 0.85 + u_beat * 0.45);
+
+  // Soft shoulder roll-off on accumulated wave light so overlapping peaks stay pearlescent & never clip
+  waveLightAccum = waveLightAccum / (1.0 + waveLightAccum * 0.40);
+  col += waveLightAccum;
 
   col += evalRipples(uv, aspect);
   outColor = vec4(finishSceneOutput(col, p, uv, aspect), 1.0);

@@ -13,7 +13,7 @@ import {
 import type { AudioTelemetry } from "../types/lume";
 
 // Bump whenever GL pipeline changes so HMR cleanly recovers from any lost/stale WebGL2 canvas
-const ENGINE_REV = 6;
+const ENGINE_REV = 7;
 
 export interface PrismCanvasHandle {
   triggerRipple: (clientX: number, clientY: number) => void;
@@ -454,6 +454,7 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
       };
 
       const specArr = new Float32Array(64);
+      const smoothHistSpec = new Float32Array(64);
       const rippleArr = new Float32Array(16);
       let raf = 0;
       let lastDraw = 0;
@@ -531,8 +532,17 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
 
         if (activeSpace === "nebula") {
           histData.copyWithin(HIST_W, 0, (HIST_H - 1) * HIST_W);
+          const histAlpha = Math.min(1, dt * 11.5);
           for (let i = 0; i < 64; i++) {
-            histData[i] = Math.max(0, Math.min(255, Math.round(specArr[i] * 255)));
+            // 5-tap horizontal Gaussian soften turns jagged raw FFT bins into silky liquid wave swells
+            const sM2 = specArr[Math.max(0, i - 2)];
+            const sM1 = specArr[Math.max(0, i - 1)];
+            const s0 = specArr[i];
+            const sP1 = specArr[Math.min(63, i + 1)];
+            const sP2 = specArr[Math.min(63, i + 2)];
+            const spatial = sM2 * 0.10 + sM1 * 0.22 + s0 * 0.36 + sP1 * 0.22 + sP2 * 0.10;
+            smoothHistSpec[i] += (spatial - smoothHistSpec[i]) * histAlpha;
+            histData[i] = Math.max(0, Math.min(255, Math.round(smoothHistSpec[i] * 255)));
           }
           gl.activeTexture(gl.TEXTURE1);
           gl.bindTexture(gl.TEXTURE_2D, historyTex);
@@ -649,7 +659,7 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
           activeSpace === "prism"
             ? 0.56 + tel.chorus_bloom * 0.14 + beatImpulse * 0.16
             : activeSpace === "nebula"
-              ? 0.64 + tel.chorus_bloom * 0.16 + beatImpulse * 0.16
+              ? 0.58 + tel.chorus_bloom * 0.15 + beatImpulse * 0.15
               : 0.42 + tel.chorus_bloom * 0.12;
         gl.uniform1f(compLocs.bloomStrength, bloomStr);
         gl.uniform1f(compLocs.transition, transitionRef.current);
