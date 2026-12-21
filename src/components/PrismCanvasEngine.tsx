@@ -13,7 +13,7 @@ import {
 import type { AudioTelemetry } from "../types/lume";
 
 // Bump whenever GL pipeline changes so HMR cleanly recovers from any lost/stale WebGL2 canvas
-const ENGINE_REV = 8;
+const ENGINE_REV = 9;
 
 export interface PrismCanvasHandle {
   triggerRipple: (clientX: number, clientY: number) => void;
@@ -43,6 +43,7 @@ interface CompiledSpaceProgram {
     treble: WebGLUniformLocation | null;
     bloom: WebGLUniformLocation | null;
     beat: WebGLUniformLocation | null;
+    rhythm: WebGLUniformLocation | null;
     seed: WebGLUniformLocation | null;
     mouse: WebGLUniformLocation | null;
     centerMix: WebGLUniformLocation | null;
@@ -118,6 +119,7 @@ function buildSpaceProgram(
       treble: gl.getUniformLocation(program, "u_treble"),
       bloom: gl.getUniformLocation(program, "u_bloom"),
       beat: gl.getUniformLocation(program, "u_beat"),
+      rhythm: gl.getUniformLocation(program, "u_rhythm"),
       seed: gl.getUniformLocation(program, "u_seed"),
       mouse: gl.getUniformLocation(program, "u_mouse"),
       centerMix: gl.getUniformLocation(program, "u_centerMix"),
@@ -461,8 +463,16 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
       let lastFrameNow = performance.now();
       startTimeRef.current = lastFrameNow;
 
-      let bassAvg = 0.08;
+      let subAvg = 0.14;
+      let subPrev = 0.0;
+      let midPrev = 0.0;
+      let subPeakCeil = 0.35;
       let beatImpulse = 0;
+      let beatSpring = 0;
+      let beatSpringVel = 0;
+      let snareSnap = 0;
+      let subThump = 0;
+      let rhythmPhase = 0;
       let centerMixSmooth = emptyRef.current || zenRef.current ? 1.0 : 0.0;
       let hasCoverSmooth = 0;
 
@@ -508,20 +518,6 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
         syncCanvasSize();
         const t = (now - startTimeRef.current) * 0.001;
 
-        bassAvg += (tel.bass - bassAvg) * Math.min(1, dt * 4.5);
-        const deltaBass = Math.max(0, tel.bass - bassAvg - 0.045);
-        if (tel.is_playing && deltaBass > 0.02) {
-          beatImpulse = Math.min(1.0, Math.max(beatImpulse, deltaBass * 5.0));
-        }
-        beatImpulse = Math.max(0, beatImpulse - dt * 2.6);
-
-        mouseSmoothRef.current.x += (mouseTargetRef.current.x - mouseSmoothRef.current.x) * Math.min(1, dt * 6.0);
-        mouseSmoothRef.current.y += (mouseTargetRef.current.y - mouseSmoothRef.current.y) * Math.min(1, dt * 6.0);
-        const centerTarget = zenRef.current || emptyRef.current ? 1.0 : 0.0;
-        centerMixSmooth += (centerTarget - centerMixSmooth) * Math.min(1, dt * 3.6);
-        hasCoverSmooth += (hasCoverTargetRef.current - hasCoverSmooth) * Math.min(1, dt * 2.8);
-        transitionRef.current = Math.max(0, transitionRef.current - dt * 1.35);
-
         for (let i = 0; i < 64; i++) {
           const v = tel.spectrum[i] ?? 0;
           const idle = tel.is_playing
@@ -529,6 +525,85 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
             : 0.055 + 0.038 * Math.sin(t * 1.3 + i * 0.22);
           specArr[i] = Math.min(1.0, Math.max(v, idle));
         }
+
+        // Pro Multi-Band Spectral-Flux & Elastic Spring Beat Engine (directly from raw 64-bin FFT!)
+        // Solves Rust-smoothed tel.bass sluggishness so EVERY 808 kick, snare & drop punches boldly!
+        let subSum = 0;
+        let subMax = 0;
+        for (let i = 0; i < 7; i++) {
+          const v = specArr[i];
+          subSum += v;
+          if (v > subMax) subMax = v;
+        }
+        const subRaw = (subSum / 7) * 0.55 + subMax * 0.45;
+
+        let midSum = 0;
+        let midMax = 0;
+        for (let i = 10; i < 32; i++) {
+          const v = specArr[i];
+          midSum += v;
+          if (v > midMax) midMax = v;
+        }
+        const midRaw = (midSum / 22) * 0.62 + midMax * 0.38;
+
+        let highSum = 0;
+        for (let i = 34; i < 58; i++) highSum += specArr[i];
+        const highRaw = highSum / 24;
+
+        // Adaptive dynamic ceiling so quiet acoustic tracks & loud Phonk/EDM both hit full rhythmic range
+        subPeakCeil = Math.max(0.22, Math.max(subRaw, subPeakCeil - dt * 0.08));
+        const subNorm = Math.min(1.0, subRaw / Math.max(subPeakCeil * 0.92, 0.18));
+
+        subAvg += (subNorm - subAvg) * Math.min(1, dt * 2.1);
+        const subDelta = Math.max(0, subNorm - subAvg - 0.012);
+        const subFlux = Math.max(0, subNorm - subPrev);
+        const midFlux = Math.max(0, midRaw - midPrev);
+        subPrev = subNorm;
+        midPrev = midRaw;
+
+        if (tel.is_playing) {
+          const kickTrigger = subDelta * 3.8 + subFlux * 4.6;
+          if (kickTrigger > 0.08) {
+            const kickPower = Math.min(1.0, kickTrigger * 1.35);
+            if (kickPower > beatImpulse * 0.72) {
+              beatSpringVel += (kickPower - beatSpring) * 16.5;
+            }
+            beatImpulse = Math.min(1.0, Math.max(beatImpulse, kickPower));
+          }
+          const snareTrigger = midFlux * 5.8 + Math.max(0, highRaw - tel.treble) * 3.2;
+          if (snareTrigger > 0.08) {
+            snareSnap = Math.min(1.0, Math.max(snareSnap, snareTrigger * 1.25));
+          }
+          // Fast attack, tactile punchy release for sustained 808 thump
+          const thumpTarget = Math.min(1.0, Math.pow(subNorm, 1.15) * 0.85 + tel.bass * 0.35);
+          subThump += (thumpTarget - subThump) * Math.min(1, dt * (thumpTarget > subThump ? 22.0 : 7.5));
+        } else {
+          subThump *= Math.max(0, 1 - dt * 5.0);
+        }
+
+        beatImpulse = Math.max(0, beatImpulse - dt * 3.1);
+        snareSnap = Math.max(0, snareSnap - dt * 4.4);
+
+        // Underdamped physical spring oscillator: crisp outward kick punch + subtle elastic rebound!
+        const springAcc = (beatImpulse - beatSpring) * 165.0 - beatSpringVel * 14.5;
+        beatSpringVel += springAcc * dt;
+        beatSpring = Math.max(-0.18, Math.min(1.25, beatSpring + beatSpringVel * dt));
+        const elasticKick = Math.max(0, beatSpring);
+
+        // Audio-accelerated kinetic rhythm phase (surges smoothly forward on every beat!)
+        rhythmPhase += dt * (tel.is_playing ? 0.42 + subThump * 1.45 + elasticKick * 3.2 : 0.14);
+
+        // Dynamically boosted reactive bands (preserves calm idle when paused)
+        const dynBass = tel.is_playing ? Math.min(1.0, Math.max(tel.bass * 1.25, subThump)) : tel.bass;
+        const dynMid = tel.is_playing ? Math.min(1.0, Math.max(tel.mid * 1.22, midRaw * 1.15)) : tel.mid;
+        const dynTreble = tel.is_playing ? Math.min(1.0, Math.max(tel.treble * 1.25, highRaw * 1.35)) : tel.treble;
+
+        mouseSmoothRef.current.x += (mouseTargetRef.current.x - mouseSmoothRef.current.x) * Math.min(1, dt * 6.0);
+        mouseSmoothRef.current.y += (mouseTargetRef.current.y - mouseSmoothRef.current.y) * Math.min(1, dt * 6.0);
+        const centerTarget = zenRef.current || emptyRef.current ? 1.0 : 0.0;
+        centerMixSmooth += (centerTarget - centerMixSmooth) * Math.min(1, dt * 3.6);
+        hasCoverSmooth += (hasCoverTargetRef.current - hasCoverSmooth) * Math.min(1, dt * 2.8);
+        transitionRef.current = Math.max(0, transitionRef.current - dt * 1.35);
 
         if (activeSpace === "nebula") {
           histData.copyWithin(HIST_W, 0, (HIST_H - 1) * HIST_W);
@@ -579,11 +654,12 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
         gl.uniform3fv(L.primary, tel.active_colors.primary);
         gl.uniform3fv(L.secondary, tel.active_colors.secondary);
         gl.uniform3fv(L.accent, tel.active_colors.accent);
-        gl.uniform1f(L.bass, tel.bass);
-        gl.uniform1f(L.mid, tel.mid);
-        gl.uniform1f(L.treble, tel.treble);
+        gl.uniform1f(L.bass, dynBass);
+        gl.uniform1f(L.mid, dynMid);
+        gl.uniform1f(L.treble, dynTreble);
         gl.uniform1f(L.bloom, tel.chorus_bloom);
-        gl.uniform1f(L.beat, beatImpulse);
+        gl.uniform1f(L.beat, elasticKick);
+        gl.uniform4f(L.rhythm, elasticKick, snareSnap, subThump, rhythmPhase);
         gl.uniform1f(L.seed, seedRef.current);
         gl.uniform2f(L.mouse, mouseSmoothRef.current.x, mouseSmoothRef.current.y);
         gl.uniform1f(L.centerMix, centerMixSmooth);
@@ -654,13 +730,15 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
 
         gl.uniform2f(compLocs.res, canvas.width, canvas.height);
         gl.uniform1f(compLocs.time, t);
-        gl.uniform1f(compLocs.beat, beatImpulse);
+        gl.uniform1f(compLocs.beat, elasticKick);
         const bloomStr =
           activeSpace === "prism"
-            ? 0.56 + tel.chorus_bloom * 0.14 + beatImpulse * 0.16
+            ? 0.56 + tel.chorus_bloom * 0.14 + elasticKick * 0.24
             : activeSpace === "nebula"
-              ? 0.58 + tel.chorus_bloom * 0.15 + beatImpulse * 0.15
-              : 0.42 + tel.chorus_bloom * 0.12;
+              ? 0.58 + tel.chorus_bloom * 0.15 + elasticKick * 0.22
+              : activeSpace === "monolith"
+                ? 0.46 + tel.chorus_bloom * 0.14 + elasticKick * 0.24
+                : 0.44 + tel.chorus_bloom * 0.12 + elasticKick * 0.18;
         gl.uniform1f(compLocs.bloomStrength, bloomStr);
         gl.uniform1f(compLocs.transition, transitionRef.current);
         gl.drawArrays(gl.TRIANGLES, 0, 6);

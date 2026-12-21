@@ -99,12 +99,15 @@ export function LiquidVinylDeck({
         canvas.height = size;
       }
 
-      // Smooth 3D spring tilt updated directly on DOM transform (ZERO React re-renders on pointermove!)
+      // Smooth 3D spring tilt + punchy bass-kick physical breathing directly on DOM transform (ZERO React re-renders!)
       const tilt = tiltRef.current;
       tilt.rx += (tilt.targetRx - tilt.rx) * Math.min(1, dt * 8.5);
       tilt.ry += (tilt.targetRy - tilt.ry) * Math.min(1, dt * 8.5);
+      const subKick = playingRef.current
+        ? Math.max(tel.spectrum[0] ?? 0, tel.spectrum[1] ?? 0, tel.spectrum[2] ?? 0, tel.bass)
+        : 0;
       if (wrapRef.current) {
-        const sc = 1 + (tel.bass * 0.016 + bassPulseRef.current * 0.010);
+        const sc = 1 + (subKick * 0.044 + bassPulseRef.current * 0.024);
         wrapRef.current.style.transform = `perspective(1100px) rotateX(${tilt.rx.toFixed(2)}deg) rotateY(${tilt.ry.toFixed(2)}deg) scale(${sc.toFixed(4)})`;
       }
 
@@ -177,7 +180,7 @@ export function LiquidVinylDeck({
           const specSmooth = sM * 0.25 + (s0 * (1 - frac) + sP * frac) * 0.5 + sP * 0.25;
           const idleWave = playingRef.current ? 0 : 0.045 + 0.03 * Math.sin(a * 4 + t * 1.4);
           const amp = Math.max(specSmooth, idleWave);
-          const r = plinthR + size * (0.013 + radiusShift) + amp * size * 0.048 * (0.85 + tel.bass * 0.42);
+          const r = plinthR + size * (0.013 + radiusShift) + amp * size * 0.068 * (0.85 + subKick * 0.65);
           coords.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
         }
         ctx.save();

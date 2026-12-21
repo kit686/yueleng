@@ -155,7 +155,9 @@ export function HaloOverlayApp() {
     const start = performance.now();
     let lastDraw = 0;
     let lastNow = start;
-    let bassAvg = 0.08;
+    let subAvg = 0.14;
+    let subPrev = 0;
+    let subCeil = 0.35;
     let beatImpulse = 0;
     let raf = 0;
 
@@ -184,18 +186,6 @@ export function HaloOverlayApp() {
 
       const t = (now - start) * 0.001;
 
-      // Transient kick detector for directional bottom-to-corner prism waves
-      bassAvg += (tel.bass - bassAvg) * Math.min(1, dt * 4.5);
-      const deltaBass = Math.max(0, tel.bass - bassAvg - 0.04);
-      if (tel.is_playing && deltaBass > 0.018) {
-        beatImpulse = Math.min(1.0, Math.max(beatImpulse, deltaBass * 5.6));
-      }
-      beatImpulse = Math.max(0, beatImpulse - dt * 2.5);
-
-      // Graceful mist-like opacity fade-in / fade-out
-      const targetOp = targetOpacityRef.current;
-      currentOpacityRef.current += (targetOp - currentOpacityRef.current) * 0.08;
-
       // Fill spectrum buffer (or gentle serene breathing ripple if paused/previewed)
       for (let i = 0; i < 64; i++) {
         const raw = tel.spectrum[i] ?? 0;
@@ -204,6 +194,36 @@ export function HaloOverlayApp() {
           : 0.05 + 0.035 * Math.sin(t * 1.4 + i * 0.28);
         specArray[i] = Math.max(raw, idleBreath);
       }
+
+      // Adaptive sub-bass spectral-flux kick detector (punches cleanly on every kick & 808!)
+      let subSum = 0;
+      let subMax = 0;
+      for (let i = 0; i < 7; i++) {
+        const v = specArray[i];
+        subSum += v;
+        if (v > subMax) subMax = v;
+      }
+      const subRaw = (subSum / 7) * 0.55 + subMax * 0.45;
+      subCeil = Math.max(0.22, Math.max(subRaw, subCeil - dt * 0.08));
+      const subNorm = Math.min(1.0, subRaw / Math.max(subCeil * 0.92, 0.18));
+      subAvg += (subNorm - subAvg) * Math.min(1, dt * 2.2);
+      const subDelta = Math.max(0, subNorm - subAvg - 0.012);
+      const subFlux = Math.max(0, subNorm - subPrev);
+      subPrev = subNorm;
+
+      if (tel.is_playing) {
+        const trigger = subDelta * 3.8 + subFlux * 4.6;
+        if (trigger > 0.08) {
+          beatImpulse = Math.min(1.0, Math.max(beatImpulse, trigger * 1.35));
+        }
+      }
+      beatImpulse = Math.max(0, beatImpulse - dt * 2.8);
+
+      // Graceful mist-like opacity fade-in / fade-out
+      const targetOp = targetOpacityRef.current;
+      currentOpacityRef.current += (targetOp - currentOpacityRef.current) * 0.08;
+
+      const dynBass = tel.is_playing ? Math.min(1.0, Math.max(tel.bass * 1.25, subNorm * 0.92)) : tel.bass;
 
       const styleVal =
         configRef.current.style === "prism"
@@ -220,7 +240,7 @@ export function HaloOverlayApp() {
       gl.uniform3fv(uPrimary, tel.active_colors.primary);
       gl.uniform3fv(uSecondary, tel.active_colors.secondary);
       gl.uniform3fv(uAccent, tel.active_colors.accent);
-      gl.uniform1f(uBass, tel.bass);
+      gl.uniform1f(uBass, dynBass);
       gl.uniform1f(uMid, tel.mid);
       gl.uniform1f(uTreble, tel.treble);
       gl.uniform1f(uBloom, tel.chorus_bloom);
