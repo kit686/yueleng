@@ -1,0 +1,701 @@
+import { useEffect, useImperativeHandle, useRef, useState, forwardRef } from "react";
+import {
+  ACOUSTIC_NEBULA_FRAG,
+  KINETIC_MONOLITH_FRAG,
+  LIQUID_VINYL_FRAG,
+  POST_BLOOM_EXTRACT_FRAG,
+  POST_BLUR_FRAG,
+  POST_COMPOSITE_FRAG,
+  PRISM_SINGULARITY_FRAG,
+  PRISM_SPACE_VERT,
+  type VisualSpaceId,
+} from "../shaders/prismSpaces";
+import type { AudioTelemetry } from "../types/lume";
+
+// Bump whenever GL pipeline changes so HMR cleanly recovers from any lost/stale WebGL2 canvas
+const ENGINE_REV = 6;
+
+export interface PrismCanvasHandle {
+  triggerRipple: (clientX: number, clientY: number) => void;
+  triggerTransition: () => void;
+}
+
+interface PrismCanvasEngineProps {
+  telemetryRef: React.MutableRefObject<AudioTelemetry>;
+  space: VisualSpaceId;
+  coverUrl: string | null;
+  seed: number;
+  zenMode: boolean;
+  isEmpty?: boolean;
+}
+
+interface CompiledSpaceProgram {
+  program: WebGLProgram;
+  posLoc: number;
+  locs: {
+    res: WebGLUniformLocation | null;
+    time: WebGLUniformLocation | null;
+    primary: WebGLUniformLocation | null;
+    secondary: WebGLUniformLocation | null;
+    accent: WebGLUniformLocation | null;
+    bass: WebGLUniformLocation | null;
+    mid: WebGLUniformLocation | null;
+    treble: WebGLUniformLocation | null;
+    bloom: WebGLUniformLocation | null;
+    beat: WebGLUniformLocation | null;
+    seed: WebGLUniformLocation | null;
+    mouse: WebGLUniformLocation | null;
+    centerMix: WebGLUniformLocation | null;
+    transition: WebGLUniformLocation | null;
+    hdrMode: WebGLUniformLocation | null;
+    spectrum: WebGLUniformLocation | null;
+    ripples: WebGLUniformLocation | null;
+    coverTex: WebGLUniformLocation | null;
+    historyTex: WebGLUniformLocation | null;
+    hasCover: WebGLUniformLocation | null;
+  };
+}
+
+interface FboTarget {
+  fbo: WebGLFramebuffer;
+  tex: WebGLTexture;
+  w: number;
+  h: number;
+}
+
+function compileShader(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader | null {
+  const shader = gl.createShader(type);
+  if (!shader) return null;
+  gl.shaderSource(shader, src);
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    console.error("Prism WebGL2 shader compile error:", gl.getShaderInfoLog(shader));
+    gl.deleteShader(shader);
+    return null;
+  }
+  return shader;
+}
+
+function linkRawProgram(
+  gl: WebGL2RenderingContext,
+  vs: WebGLShader,
+  fragSrc: string,
+): WebGLProgram | null {
+  const fs = compileShader(gl, gl.FRAGMENT_SHADER, fragSrc);
+  if (!fs) return null;
+  const program = gl.createProgram();
+  if (!program) return null;
+  gl.attachShader(program, vs);
+  gl.attachShader(program, fs);
+  gl.linkProgram(program);
+  gl.deleteShader(fs);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    console.error("Prism WebGL2 program link error:", gl.getProgramInfoLog(program));
+    gl.deleteProgram(program);
+    return null;
+  }
+  return program;
+}
+
+function buildSpaceProgram(
+  gl: WebGL2RenderingContext,
+  vs: WebGLShader,
+  fragSrc: string,
+): CompiledSpaceProgram | null {
+  const program = linkRawProgram(gl, vs, fragSrc);
+  if (!program) return null;
+  return {
+    program,
+    posLoc: gl.getAttribLocation(program, "a_pos"),
+    locs: {
+      res: gl.getUniformLocation(program, "u_res"),
+      time: gl.getUniformLocation(program, "u_time"),
+      primary: gl.getUniformLocation(program, "u_primary"),
+      secondary: gl.getUniformLocation(program, "u_secondary"),
+      accent: gl.getUniformLocation(program, "u_accent"),
+      bass: gl.getUniformLocation(program, "u_bass"),
+      mid: gl.getUniformLocation(program, "u_mid"),
+      treble: gl.getUniformLocation(program, "u_treble"),
+      bloom: gl.getUniformLocation(program, "u_bloom"),
+      beat: gl.getUniformLocation(program, "u_beat"),
+      seed: gl.getUniformLocation(program, "u_seed"),
+      mouse: gl.getUniformLocation(program, "u_mouse"),
+      centerMix: gl.getUniformLocation(program, "u_centerMix"),
+      transition: gl.getUniformLocation(program, "u_transition"),
+      hdrMode: gl.getUniformLocation(program, "u_hdrMode"),
+      spectrum: gl.getUniformLocation(program, "u_spectrum"),
+      ripples: gl.getUniformLocation(program, "u_ripples"),
+      coverTex: gl.getUniformLocation(program, "u_coverTex"),
+      historyTex: gl.getUniformLocation(program, "u_historyTex"),
+      hasCover: gl.getUniformLocation(program, "u_hasCover"),
+    },
+  };
+}
+
+function createRgba8Fbo(gl: WebGL2RenderingContext, w: number, h: number): FboTarget | null {
+  const fbo = gl.createFramebuffer();
+  const tex = gl.createTexture();
+  if (!fbo || !tex) return null;
+
+  const safeW = Math.max(2, w);
+  const safeH = Math.max(2, h);
+  gl.activeTexture(gl.TEXTURE3);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, safeW, safeH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+
+  if (status !== gl.FRAMEBUFFER_COMPLETE) {
+    gl.deleteFramebuffer(fbo);
+    gl.deleteTexture(tex);
+    return null;
+  }
+  return { fbo, tex, w: safeW, h: safeH };
+}
+
+function destroyFbo(gl: WebGL2RenderingContext, target: FboTarget | null) {
+  if (!target) return;
+  gl.deleteFramebuffer(target.fbo);
+  gl.deleteTexture(target.tex);
+}
+
+/**
+ * 乐棱 3.1 — Rock-Solid High-FPS WebGL2 Optical Art Engine
+ * - Dedicated VAO + complete GL state hygiene + automatic WebGL context-lost recovery
+ * - Full-resolution album cover texture with hardware mipmaps on TEXTURE0
+ * - Fast 4-pass RGBA8 selective bloom + 64x64 R8 GPU audio spectrum waterfall history texture
+ */
+export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngineProps>(
+  function PrismCanvasEngine({ telemetryRef, space, coverUrl, seed, zenMode, isEmpty = false }, ref) {
+    const [glRevision, setGlRevision] = useState(0);
+    const canvasRef = useRef<HTMLCanvasElement | null>(null);
+    const spaceRef = useRef<VisualSpaceId>(space);
+    const seedRef = useRef(seed);
+    const zenRef = useRef(zenMode);
+    const emptyRef = useRef(isEmpty);
+
+    const mouseTargetRef = useRef({ x: 0.5, y: 0.5 });
+    const mouseSmoothRef = useRef({ x: 0.5, y: 0.5 });
+    const ripplesRef = useRef<{ x: number; y: number; birth: number; active: number }[]>([
+      { x: 0.5, y: 0.5, birth: -10, active: 0 },
+      { x: 0.5, y: 0.5, birth: -10, active: 0 },
+      { x: 0.5, y: 0.5, birth: -10, active: 0 },
+      { x: 0.5, y: 0.5, birth: -10, active: 0 },
+    ]);
+    const rippleCursorRef = useRef(0);
+    const transitionRef = useRef(0);
+    const startTimeRef = useRef(performance.now());
+
+    const glRef = useRef<WebGL2RenderingContext | null>(null);
+    const coverTexRef = useRef<WebGLTexture | null>(null);
+    const hasCoverTargetRef = useRef(0);
+    const coverUrlRef = useRef<string | null>(coverUrl);
+
+    spaceRef.current = space;
+    seedRef.current = seed;
+    zenRef.current = zenMode;
+    emptyRef.current = isEmpty;
+    coverUrlRef.current = coverUrl;
+
+    useImperativeHandle(ref, () => ({
+      triggerRipple(clientX: number, clientY: number) {
+        const w = window.innerWidth || 1;
+        const h = window.innerHeight || 1;
+        const idx = rippleCursorRef.current % 4;
+        rippleCursorRef.current += 1;
+        ripplesRef.current[idx] = {
+          x: clientX / w,
+          y: 1.0 - clientY / h,
+          birth: (performance.now() - startTimeRef.current) * 0.001,
+          active: 1,
+        };
+      },
+      triggerTransition() {
+        transitionRef.current = 1.0;
+      },
+    }));
+
+    useEffect(() => {
+      transitionRef.current = 0.88;
+    }, [space, seed]);
+
+    // Upload current track's full-resolution album cover image to WebGL2 TEXTURE0 with hardware mipmaps
+    const uploadCoverToGl = useRef<((url: string | null) => void) | null>(null);
+    uploadCoverToGl.current = (url: string | null) => {
+      const gl = glRef.current;
+      const tex = coverTexRef.current;
+      if (!url || !gl || !tex || gl.isContextLost()) {
+        hasCoverTargetRef.current = 0;
+        return;
+      }
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        if (glRef.current !== gl || coverTexRef.current !== tex || gl.isContextLost()) return;
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+        gl.generateMipmap(gl.TEXTURE_2D);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        hasCoverTargetRef.current = 1;
+      };
+      img.onerror = () => {
+        if (glRef.current === gl) hasCoverTargetRef.current = 0;
+      };
+      img.src = url;
+    };
+
+    useEffect(() => {
+      uploadCoverToGl.current?.(coverUrl);
+    }, [coverUrl]);
+
+    // Pure zero-DOM-allocation pointer tracking for smooth WebGL 3D light parallax
+    useEffect(() => {
+      const onPointerMove = (e: PointerEvent) => {
+        const w = window.innerWidth || 1;
+        const h = window.innerHeight || 1;
+        mouseTargetRef.current.x = e.clientX / w;
+        mouseTargetRef.current.y = 1.0 - e.clientY / h;
+      };
+      window.addEventListener("pointermove", onPointerMove, { passive: true });
+      return () => window.removeEventListener("pointermove", onPointerMove);
+    }, []);
+
+    // Main WebGL2 Render Loop
+    useEffect(() => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+
+      const onContextLost = (e: Event) => {
+        e.preventDefault();
+        glRef.current = null;
+        coverTexRef.current = null;
+      };
+      const onContextRestored = () => {
+        setGlRevision((r) => r + 1);
+      };
+      canvas.addEventListener("webglcontextlost", onContextLost, false);
+      canvas.addEventListener("webglcontextrestored", onContextRestored, false);
+
+      const gl = canvas.getContext("webgl2", {
+        alpha: false,
+        antialias: false,
+        depth: false,
+        stencil: false,
+        powerPreference: "default",
+      });
+      if (!gl || gl.isContextLost()) {
+        return () => {
+          canvas.removeEventListener("webglcontextlost", onContextLost);
+          canvas.removeEventListener("webglcontextrestored", onContextRestored);
+        };
+      }
+      glRef.current = gl;
+
+      // Clean initial GL pipeline state
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.BLEND);
+      gl.disable(gl.SCISSOR_TEST);
+      gl.disable(gl.CULL_FACE);
+      gl.colorMask(true, true, true, true);
+
+      const vs = compileShader(gl, gl.VERTEX_SHADER, PRISM_SPACE_VERT);
+      if (!vs) {
+        return () => {
+          canvas.removeEventListener("webglcontextlost", onContextLost);
+          canvas.removeEventListener("webglcontextrestored", onContextRestored);
+        };
+      }
+
+      const programs: Partial<Record<VisualSpaceId, CompiledSpaceProgram>> = {
+        prism: buildSpaceProgram(gl, vs, PRISM_SINGULARITY_FRAG) ?? undefined,
+        vinyl: buildSpaceProgram(gl, vs, LIQUID_VINYL_FRAG) ?? undefined,
+        nebula: buildSpaceProgram(gl, vs, ACOUSTIC_NEBULA_FRAG) ?? undefined,
+        monolith: buildSpaceProgram(gl, vs, KINETIC_MONOLITH_FRAG) ?? undefined,
+      };
+
+      const extractProg = linkRawProgram(gl, vs, POST_BLOOM_EXTRACT_FRAG);
+      const blurProg = linkRawProgram(gl, vs, POST_BLUR_FRAG);
+      const compProg = linkRawProgram(gl, vs, POST_COMPOSITE_FRAG);
+      gl.deleteShader(vs);
+
+      const extLocs = extractProg
+        ? {
+            pos: gl.getAttribLocation(extractProg, "a_pos"),
+            sceneTex: gl.getUniformLocation(extractProg, "u_sceneTex"),
+            texelSize: gl.getUniformLocation(extractProg, "u_texelSize"),
+            threshold: gl.getUniformLocation(extractProg, "u_threshold"),
+          }
+        : null;
+      const blurLocs = blurProg
+        ? {
+            pos: gl.getAttribLocation(blurProg, "a_pos"),
+            inputTex: gl.getUniformLocation(blurProg, "u_inputTex"),
+            dir: gl.getUniformLocation(blurProg, "u_dir"),
+          }
+        : null;
+      const compLocs = compProg
+        ? {
+            pos: gl.getAttribLocation(compProg, "a_pos"),
+            sceneTex: gl.getUniformLocation(compProg, "u_sceneTex"),
+            bloomTex: gl.getUniformLocation(compProg, "u_bloomTex"),
+            res: gl.getUniformLocation(compProg, "u_res"),
+            time: gl.getUniformLocation(compProg, "u_time"),
+            beat: gl.getUniformLocation(compProg, "u_beat"),
+            bloomStrength: gl.getUniformLocation(compProg, "u_bloomStrength"),
+            transition: gl.getUniformLocation(compProg, "u_transition"),
+          }
+        : null;
+
+      // Dedicated VAO + Fullscreen Quad Buffer (immune to stale attribute bindings across HMR!)
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const buf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(
+        gl.ARRAY_BUFFER,
+        new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
+        gl.STATIC_DRAW,
+      );
+
+      // TEXTURE0: Album cover fallback 1x1 with explicit LINEAR filtering (never incomplete mipmap!)
+      const coverTex = gl.createTexture();
+      coverTexRef.current = coverTex;
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, coverTex);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA,
+        1,
+        1,
+        0,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        new Uint8Array([22, 26, 42, 255]),
+      );
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+      // TEXTURE1: 64x64 Audio Spectrum Waterfall History Texture (R8)
+      const HIST_W = 64;
+      const HIST_H = 64;
+      const histData = new Uint8Array(HIST_W * HIST_H);
+      const historyTex = gl.createTexture();
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, historyTex);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, HIST_W, HIST_H, 0, gl.RED, gl.UNSIGNED_BYTE, histData);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+      let sceneFbo: FboTarget | null = null;
+      let qFboA: FboTarget | null = null;
+      let qFboB: FboTarget | null = null;
+      let postEnabled = false;
+      let fboW = 0;
+      let fboH = 0;
+
+      const rebuildFbos = (w: number, h: number) => {
+        if (w === fboW && h === fboH && postEnabled) return;
+        destroyFbo(gl, sceneFbo);
+        destroyFbo(gl, qFboA);
+        destroyFbo(gl, qFboB);
+        sceneFbo = qFboA = qFboB = null;
+        postEnabled = false;
+        fboW = w;
+        fboH = h;
+
+        if (!extractProg || !blurProg || !compProg) return;
+        const s = createRgba8Fbo(gl, w, h);
+        const qa = createRgba8Fbo(gl, Math.max(4, Math.floor(w / 4)), Math.max(4, Math.floor(h / 4)));
+        const qb = createRgba8Fbo(gl, Math.max(4, Math.floor(w / 4)), Math.max(4, Math.floor(h / 4)));
+        if (s && qa && qb) {
+          sceneFbo = s;
+          qFboA = qa;
+          qFboB = qb;
+          postEnabled = true;
+        } else {
+          destroyFbo(gl, s);
+          destroyFbo(gl, qa);
+          destroyFbo(gl, qb);
+        }
+      };
+
+      const bindQuad = (posLoc: number) => {
+        if (posLoc < 0) return;
+        gl.bindVertexArray(vao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.enableVertexAttribArray(posLoc);
+        gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+      };
+
+      const specArr = new Float32Array(64);
+      const rippleArr = new Float32Array(16);
+      let raf = 0;
+      let lastDraw = 0;
+      let lastFrameNow = performance.now();
+      startTimeRef.current = lastFrameNow;
+
+      let bassAvg = 0.08;
+      let beatImpulse = 0;
+      let centerMixSmooth = emptyRef.current || zenRef.current ? 1.0 : 0.0;
+      let hasCoverSmooth = 0;
+
+      const syncCanvasSize = () => {
+        const isRaymarch = spaceRef.current === "prism";
+        const dprCap = isRaymarch ? 0.95 : 1.15;
+        const dpr = Math.min(window.devicePixelRatio || 1, dprCap);
+        const w = Math.max(2, Math.floor(canvas.clientWidth * dpr));
+        const h = Math.max(2, Math.floor(canvas.clientHeight * dpr));
+        if (Math.abs(canvas.width - w) > 2 || Math.abs(canvas.height - h) > 2) {
+          canvas.width = w;
+          canvas.height = h;
+          rebuildFbos(w, h);
+        } else if (!postEnabled && extractProg && blurProg && compProg && fboW === 0) {
+          rebuildFbos(w, h);
+        }
+      };
+
+      syncCanvasSize();
+      const ro = new ResizeObserver(syncCanvasSize);
+      ro.observe(canvas);
+
+      const render = (now: number) => {
+        raf = requestAnimationFrame(render);
+        if (document.hidden || gl.isContextLost()) return;
+
+        const tel = telemetryRef.current;
+        const minInterval = !tel.is_playing
+          ? 40
+          : tel.fps_target <= 30
+            ? 33
+            : 18;
+        if (now - lastDraw < minInterval) return;
+
+        const dt = Math.min(0.05, Math.max(0.004, (now - lastFrameNow) * 0.001));
+        lastFrameNow = now;
+        lastDraw = now;
+
+        const activeSpace = spaceRef.current;
+        const compiled = programs[activeSpace] ?? programs.prism;
+        if (!compiled) return;
+
+        syncCanvasSize();
+        const t = (now - startTimeRef.current) * 0.001;
+
+        bassAvg += (tel.bass - bassAvg) * Math.min(1, dt * 4.5);
+        const deltaBass = Math.max(0, tel.bass - bassAvg - 0.045);
+        if (tel.is_playing && deltaBass > 0.02) {
+          beatImpulse = Math.min(1.0, Math.max(beatImpulse, deltaBass * 5.0));
+        }
+        beatImpulse = Math.max(0, beatImpulse - dt * 2.6);
+
+        mouseSmoothRef.current.x += (mouseTargetRef.current.x - mouseSmoothRef.current.x) * Math.min(1, dt * 6.0);
+        mouseSmoothRef.current.y += (mouseTargetRef.current.y - mouseSmoothRef.current.y) * Math.min(1, dt * 6.0);
+        const centerTarget = zenRef.current || emptyRef.current ? 1.0 : 0.0;
+        centerMixSmooth += (centerTarget - centerMixSmooth) * Math.min(1, dt * 3.6);
+        hasCoverSmooth += (hasCoverTargetRef.current - hasCoverSmooth) * Math.min(1, dt * 2.8);
+        transitionRef.current = Math.max(0, transitionRef.current - dt * 1.35);
+
+        for (let i = 0; i < 64; i++) {
+          const v = tel.spectrum[i] ?? 0;
+          const idle = tel.is_playing
+            ? 0
+            : 0.055 + 0.038 * Math.sin(t * 1.3 + i * 0.22);
+          specArr[i] = Math.min(1.0, Math.max(v, idle));
+        }
+
+        if (activeSpace === "nebula") {
+          histData.copyWithin(HIST_W, 0, (HIST_H - 1) * HIST_W);
+          for (let i = 0; i < 64; i++) {
+            histData[i] = Math.max(0, Math.min(255, Math.round(specArr[i] * 255)));
+          }
+          gl.activeTexture(gl.TEXTURE1);
+          gl.bindTexture(gl.TEXTURE_2D, historyTex);
+          gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+          gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+          gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, HIST_W, HIST_H, gl.RED, gl.UNSIGNED_BYTE, histData);
+        }
+
+        for (let i = 0; i < 4; i++) {
+          const rp = ripplesRef.current[i];
+          const age = t - rp.birth;
+          rippleArr[i * 4 + 0] = rp.x;
+          rippleArr[i * 4 + 1] = rp.y;
+          rippleArr[i * 4 + 2] = age;
+          rippleArr[i * 4 + 3] = rp.active && age < 2.2 ? 1.0 : 0.0;
+        }
+
+        const usePost = postEnabled && sceneFbo && qFboA && qFboB && extLocs && blurLocs && compLocs;
+
+        // PASS 1: Scene Space
+        if (usePost && sceneFbo) {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo.fbo);
+          gl.viewport(0, 0, sceneFbo.w, sceneFbo.h);
+        } else {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          gl.viewport(0, 0, canvas.width, canvas.height);
+        }
+
+        gl.useProgram(compiled.program);
+        bindQuad(compiled.posLoc);
+        const L = compiled.locs;
+        gl.uniform2f(L.res, canvas.width, canvas.height);
+        gl.uniform1f(L.time, t);
+        gl.uniform3fv(L.primary, tel.active_colors.primary);
+        gl.uniform3fv(L.secondary, tel.active_colors.secondary);
+        gl.uniform3fv(L.accent, tel.active_colors.accent);
+        gl.uniform1f(L.bass, tel.bass);
+        gl.uniform1f(L.mid, tel.mid);
+        gl.uniform1f(L.treble, tel.treble);
+        gl.uniform1f(L.bloom, tel.chorus_bloom);
+        gl.uniform1f(L.beat, beatImpulse);
+        gl.uniform1f(L.seed, seedRef.current);
+        gl.uniform2f(L.mouse, mouseSmoothRef.current.x, mouseSmoothRef.current.y);
+        gl.uniform1f(L.centerMix, centerMixSmooth);
+        gl.uniform1f(L.transition, transitionRef.current);
+        gl.uniform1f(L.hdrMode, usePost ? 1.0 : 0.0);
+        gl.uniform1fv(L.spectrum, specArr);
+        gl.uniform4fv(L.ripples, rippleArr);
+
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, coverTex);
+        gl.uniform1i(L.coverTex, 0);
+
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, historyTex);
+        gl.uniform1i(L.historyTex, 1);
+
+        gl.uniform1f(L.hasCover, hasCoverSmooth);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+        if (!usePost || !sceneFbo || !qFboA || !qFboB || !extractProg || !blurProg || !compProg || !extLocs || !blurLocs || !compLocs) {
+          return;
+        }
+
+        // PASS 2: Fast Selective Bright Extract (1/4 res)
+        gl.bindFramebuffer(gl.FRAMEBUFFER, qFboA.fbo);
+        gl.viewport(0, 0, qFboA.w, qFboA.h);
+        gl.useProgram(extractProg);
+        bindQuad(extLocs.pos);
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, sceneFbo.tex);
+        gl.uniform1i(extLocs.sceneTex, 2);
+        gl.uniform2f(extLocs.texelSize, 1.0 / sceneFbo.w, 1.0 / sceneFbo.h);
+        gl.uniform1f(extLocs.threshold, activeSpace === "monolith" ? 0.68 : 0.74);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+        // PASS 3: Fast Separable 1/4-Res Gaussian Blur Ping-Pong (H + V)
+        gl.useProgram(blurProg);
+        bindQuad(blurLocs.pos);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, qFboB.fbo);
+        gl.viewport(0, 0, qFboB.w, qFboB.h);
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, qFboA.tex);
+        gl.uniform1i(blurLocs.inputTex, 2);
+        gl.uniform2f(blurLocs.dir, 1.85 / qFboA.w, 0.0);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+        gl.bindFramebuffer(gl.FRAMEBUFFER, qFboA.fbo);
+        gl.viewport(0, 0, qFboA.w, qFboA.h);
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, qFboB.tex);
+        gl.uniform1i(blurLocs.inputTex, 2);
+        gl.uniform2f(blurLocs.dir, 0.0, 1.85 / qFboB.h);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+        // PASS 4: Fast Cinema Composite to Screen
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, canvas.width, canvas.height);
+        gl.useProgram(compProg);
+        bindQuad(compLocs.pos);
+
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, sceneFbo.tex);
+        gl.uniform1i(compLocs.sceneTex, 2);
+
+        gl.activeTexture(gl.TEXTURE3);
+        gl.bindTexture(gl.TEXTURE_2D, qFboA.tex);
+        gl.uniform1i(compLocs.bloomTex, 3);
+
+        gl.uniform2f(compLocs.res, canvas.width, canvas.height);
+        gl.uniform1f(compLocs.time, t);
+        gl.uniform1f(compLocs.beat, beatImpulse);
+        const bloomStr =
+          activeSpace === "prism"
+            ? 0.56 + tel.chorus_bloom * 0.14 + beatImpulse * 0.16
+            : activeSpace === "nebula"
+              ? 0.64 + tel.chorus_bloom * 0.16 + beatImpulse * 0.16
+              : 0.42 + tel.chorus_bloom * 0.12;
+        gl.uniform1f(compLocs.bloomStrength, bloomStr);
+        gl.uniform1f(compLocs.transition, transitionRef.current);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+      };
+
+      // Re-upload active album cover whenever WebGL context initializes or reloads shaders
+      if (coverUrlRef.current) {
+        uploadCoverToGl.current?.(coverUrlRef.current);
+      }
+
+      raf = requestAnimationFrame(render);
+
+      return () => {
+        cancelAnimationFrame(raf);
+        ro.disconnect();
+        canvas.removeEventListener("webglcontextlost", onContextLost);
+        canvas.removeEventListener("webglcontextrestored", onContextRestored);
+        if (!gl.isContextLost()) {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          gl.useProgram(null);
+          gl.bindVertexArray(null);
+          gl.bindBuffer(gl.ARRAY_BUFFER, null);
+          for (let u = 0; u < 4; u++) {
+            gl.activeTexture(gl.TEXTURE0 + u);
+            gl.bindTexture(gl.TEXTURE_2D, null);
+          }
+          Object.values(programs).forEach((p) => {
+            if (p) gl.deleteProgram(p.program);
+          });
+          if (extractProg) gl.deleteProgram(extractProg);
+          if (blurProg) gl.deleteProgram(blurProg);
+          if (compProg) gl.deleteProgram(compProg);
+          destroyFbo(gl, sceneFbo);
+          destroyFbo(gl, qFboA);
+          destroyFbo(gl, qFboB);
+          if (coverTex) gl.deleteTexture(coverTex);
+          if (historyTex) gl.deleteTexture(historyTex);
+          if (buf) gl.deleteBuffer(buf);
+          if (vao) gl.deleteVertexArray(vao);
+        }
+        glRef.current = null;
+        coverTexRef.current = null;
+      };
+    }, [telemetryRef, glRevision, PRISM_SINGULARITY_FRAG, LIQUID_VINYL_FRAG, ACOUSTIC_NEBULA_FRAG, KINETIC_MONOLITH_FRAG]);
+
+    return <canvas key={`${ENGINE_REV}-${glRevision}`} ref={canvasRef} className="fluid-backdrop-canvas" />;
+  },
+);
