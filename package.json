@@ -1,7 +1,7 @@
 {
   "name": "yueleng",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "乐棱 — 现代美术馆光影沉浸式音乐播放器",
   "type": "module",
   "scripts": {
