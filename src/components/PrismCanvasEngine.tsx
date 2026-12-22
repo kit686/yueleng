@@ -13,7 +13,7 @@ import {
 import type { AudioTelemetry } from "../types/lume";
 
 // Bump whenever GL pipeline changes so HMR cleanly recovers from any lost/stale WebGL2 canvas
-const ENGINE_REV = 11;
+const ENGINE_REV = 12;
 
 export interface PrismCanvasHandle {
   triggerRipple: (clientX: number, clientY: number) => void;
@@ -45,6 +45,7 @@ interface CompiledSpaceProgram {
     beat: WebGLUniformLocation | null;
     rhythm: WebGLUniformLocation | null;
     director: WebGLUniformLocation | null;
+    playState: WebGLUniformLocation | null;
     seed: WebGLUniformLocation | null;
     mouse: WebGLUniformLocation | null;
     centerMix: WebGLUniformLocation | null;
@@ -124,6 +125,7 @@ function buildSpaceProgram(
       beat: gl.getUniformLocation(program, "u_beat"),
       rhythm: gl.getUniformLocation(program, "u_rhythm"),
       director: gl.getUniformLocation(program, "u_director"),
+      playState: gl.getUniformLocation(program, "u_playState"),
       seed: gl.getUniformLocation(program, "u_seed"),
       mouse: gl.getUniformLocation(program, "u_mouse"),
       centerMix: gl.getUniformLocation(program, "u_centerMix"),
@@ -525,6 +527,11 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
       let airShimmer = 0.08;
       let grooveFlow = 0;
       let warmthSmooth = 0.55;
+      // Physical rotational inertia for 3D Liquid Obsidian Vinyl
+      let playSmooth = 0;
+      let vinylOmega = 0.10;
+      let vinylAngle = 0;
+      let progressSmooth = 0.16;
       let centerMixSmooth = emptyRef.current || zenRef.current ? 1.0 : 0.0;
       let hasCoverSmooth = 0;
 
@@ -670,6 +677,18 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
         }
         coverMixRef.current = Math.min(1.0, coverMixRef.current + dt * 1.15);
 
+        // Physical turntable rotational inertia (smooth spin-up & damped coast-to-stop) + groove progress
+        const playTarget = tel.is_playing ? 1.0 : 0.0;
+        playSmooth += (playTarget - playSmooth) * Math.min(1, dt * 4.2);
+        const omegaTarget = tel.is_playing ? 0.58 : emptyRef.current ? 0.10 : 0.0;
+        vinylOmega += (omegaTarget - vinylOmega) * Math.min(1, dt * (tel.is_playing ? 2.8 : 1.9));
+        vinylAngle = (vinylAngle + vinylOmega * dt) % (Math.PI * 2);
+        const rawProgress =
+          tel.duration_ms > 0
+            ? Math.min(1, Math.max(0, tel.position_ms / tel.duration_ms))
+            : 0.18;
+        progressSmooth += (rawProgress - progressSmooth) * Math.min(1, dt * 7.5);
+
         // Dynamically boosted reactive bands (preserves calm idle when paused)
         const dynBass = tel.is_playing ? Math.min(1.0, Math.max(tel.bass * 1.25, subThump)) : tel.bass;
         const dynMid = tel.is_playing ? Math.min(1.0, Math.max(tel.mid * 1.22, midRaw * 1.15)) : tel.mid;
@@ -738,6 +757,7 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
         gl.uniform1f(L.beat, elasticKick);
         gl.uniform4f(L.rhythm, elasticKick, snareSnap, subThump, rhythmPhase);
         gl.uniform4f(L.director, sectionLift, airShimmer, grooveFlow, warmthSmooth);
+        gl.uniform4f(L.playState, playSmooth, vinylAngle, progressSmooth, Math.min(1, vinylOmega / 0.58));
         gl.uniform1f(L.seed, seedRef.current);
         gl.uniform2f(L.mouse, mouseSmoothRef.current.x, mouseSmoothRef.current.y);
         gl.uniform1f(L.centerMix, centerMixSmooth);
