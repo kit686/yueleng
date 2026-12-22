@@ -1,3 +1,4 @@
+mod android_bridge;
 mod audio_engine;
 mod smtc;
 mod win_platform;
@@ -11,7 +12,7 @@ use std::time::{Duration, Instant};
 use audio_engine::{AudioDeviceInfo, SafeAudioEngine};
 use base64::Engine as _;
 use lume_core::dsp::{estimate_lyric_offset_ms, extract_waveform_peaks, RealtimeAnalyzer, WAVEFORM_BARS};
-use lume_core::lan_sync::{start_lan_sync_server, LanSyncHandle};
+use lume_core::lan_sync::{pull_from_lan_peer, start_lan_sync_server, LanSyncHandle};
 use lume_core::library::LibraryStore;
 use lume_core::metadata::write_metadata_to_file;
 use lume_core::online_meta::{
@@ -26,10 +27,21 @@ use lume_core::{
 };
 use parking_lot::Mutex;
 use smtc::{MediaKeyAction, SmtcController};
+#[cfg(desktop)]
 use tauri::menu::{Menu, MenuItem};
+#[cfg(desktop)]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+#[cfg(desktop)]
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+
+#[derive(Debug, Clone, serde::Serialize)]
+struct PlatformInfo {
+    os: &'static str,
+    is_mobile: bool,
+    overlay_permission: bool,
+    audio_permission: bool,
+}
 
 struct SharedAppState {
     library: Arc<LibraryStore>,
@@ -96,6 +108,18 @@ impl SharedAppState {
             );
             smtc.set_playback(true);
         }
+        let cover_fs_path = if track.has_cover {
+            Some(self.library.cover_path(&track.id).to_string_lossy().to_string())
+        } else {
+            None
+        };
+        android_bridge::update_playback_notification(
+            &track.title,
+            &track.artist,
+            &track.album,
+            true,
+            cover_fs_path.as_deref(),
+        );
 
         let _ = app.emit("lume://playback-state", &state_out);
 
@@ -180,6 +204,22 @@ impl SharedAppState {
         self.audio.set_playing(next_playing);
         if let Some(smtc) = self.smtc.lock().as_mut() {
             smtc.set_playback(next_playing);
+        }
+        if let Some(cur_id) = self.playback.lock().current_track_id.clone() {
+            if let Some(track) = self.library.get_track(&cur_id) {
+                let cov = if track.has_cover {
+                    Some(self.library.cover_path(&track.id).to_string_lossy().to_string())
+                } else {
+                    None
+                };
+                android_bridge::update_playback_notification(
+                    &track.title,
+                    &track.artist,
+                    &track.album,
+                    next_playing,
+                    cov.as_deref(),
+                );
+            }
         }
         let state_out = {
             let mut pb = self.playback.lock();
@@ -394,6 +434,7 @@ async fn enrich_single_track(
     })
 }
 
+#[allow(dead_code)]
 fn window_hwnd_raw(win: &WebviewWindow) -> Option<isize> {
     #[cfg(windows)]
     {
@@ -411,39 +452,56 @@ fn sync_halo_window_visibility(app: &AppHandle, state: &SharedAppState, show: bo
     if show == was_visible {
         return;
     }
-    if let Some(halo_win) = app.get_webview_window("halo") {
-        if show {
+    #[cfg(desktop)]
+    {
+        if let Some(halo_win) = app.get_webview_window("halo") {
+            if show {
+                if let Some(hwnd) = window_hwnd_raw(&halo_win) {
+                    win_platform::configure_halo_hwnd(
+                        hwnd,
+                        &cfg.monitor_mode,
+                        cfg.exclude_from_capture,
+                        true,
+                    );
+                }
+                let _ = halo_win.set_ignore_cursor_events(true);
+                let _ = halo_win.show();
+                state.halo_visible_now.store(true, Ordering::Relaxed);
+                let _ = app.emit("lume://halo-visibility", true);
+            } else {
+                let _ = app.emit("lume://halo-visibility", false);
+                let _ = halo_win.hide();
+                state.halo_visible_now.store(false, Ordering::Relaxed);
+            }
+        }
+    }
+    #[cfg(target_os = "android")]
+    {
+        let actual = android_bridge::set_halo_visible(show, cfg);
+        state.halo_visible_now.store(actual, Ordering::Relaxed);
+        let _ = app.emit("lume://halo-visibility", actual);
+    }
+}
+
+fn apply_halo_window_geometry(app: &AppHandle, cfg: &HaloConfig, show_now: bool) {
+    #[cfg(desktop)]
+    {
+        if let Some(halo_win) = app.get_webview_window("halo") {
             if let Some(hwnd) = window_hwnd_raw(&halo_win) {
                 win_platform::configure_halo_hwnd(
                     hwnd,
                     &cfg.monitor_mode,
                     cfg.exclude_from_capture,
-                    true,
+                    show_now,
                 );
             }
             let _ = halo_win.set_ignore_cursor_events(true);
-            let _ = halo_win.show();
-            state.halo_visible_now.store(true, Ordering::Relaxed);
-            let _ = app.emit("lume://halo-visibility", true);
-        } else {
-            let _ = app.emit("lume://halo-visibility", false);
-            let _ = halo_win.hide();
-            state.halo_visible_now.store(false, Ordering::Relaxed);
         }
     }
-}
-
-fn apply_halo_window_geometry(app: &AppHandle, cfg: &HaloConfig, show_now: bool) {
-    if let Some(halo_win) = app.get_webview_window("halo") {
-        if let Some(hwnd) = window_hwnd_raw(&halo_win) {
-            win_platform::configure_halo_hwnd(
-                hwnd,
-                &cfg.monitor_mode,
-                cfg.exclude_from_capture,
-                show_now,
-            );
-        }
-        let _ = halo_win.set_ignore_cursor_events(true);
+    #[cfg(target_os = "android")]
+    {
+        let _ = (app, show_now);
+        android_bridge::update_halo_config(cfg);
     }
 }
 
@@ -986,17 +1044,157 @@ fn update_halo_config(
 }
 
 #[tauri::command]
+fn get_platform_info() -> PlatformInfo {
+    PlatformInfo {
+        os: std::env::consts::OS,
+        is_mobile: cfg!(any(target_os = "android", target_os = "ios")),
+        overlay_permission: android_bridge::has_overlay_permission(),
+        audio_permission: android_bridge::has_audio_permission(),
+    }
+}
+
+#[tauri::command]
+fn request_android_permissions(kind: String) -> bool {
+    match kind.as_str() {
+        "overlay" => android_bridge::request_overlay_permission(),
+        "audio" | "media" => android_bridge::request_audio_permission(),
+        _ => false,
+    }
+}
+
+#[tauri::command]
+async fn scan_android_music(
+    app: AppHandle,
+    state: State<'_, Arc<SharedAppState>>,
+) -> Result<Vec<Track>, String> {
+    if !android_bridge::has_audio_permission() {
+        let _ = android_bridge::request_audio_permission();
+        return Err("请在系统弹窗中授予音频读取权限后再次扫描".to_string());
+    }
+    let dirs = android_bridge::scan_android_music_dirs();
+    if dirs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let lib = state.library.clone();
+    let (_added, matched) = tokio::task::spawn_blocking(move || lib.import_paths_detailed(&dirs))
+        .await
+        .map_err(|e| e.to_string())?;
+    let snap = state.library.snapshot();
+    let _ = app.emit("lume://library-updated", &snap);
+    Ok(matched)
+}
+
+#[tauri::command]
+async fn import_audio_bytes(
+    app: AppHandle,
+    state: State<'_, Arc<SharedAppState>>,
+    filename: String,
+    data_base64: String,
+) -> Result<Vec<Track>, String> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data_base64.trim())
+        .map_err(|e| format!("解析音频数据失败：{}", e))?;
+    if bytes.is_empty() {
+        return Err("音频文件为空".to_string());
+    }
+    let safe_name: String = filename
+        .chars()
+        .filter(|c| !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+        .collect();
+    let final_name = if safe_name.trim().is_empty() {
+        format!("import_{}.mp3", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0))
+    } else {
+        safe_name
+    };
+    let dest = state.library.synced_audio_dir().join(&final_name);
+    tokio::fs::write(&dest, &bytes)
+        .await
+        .map_err(|e| format!("保存导入音频失败：{}", e))?;
+
+    let lib = state.library.clone();
+    let dest_clone = dest.clone();
+    let (added, matched) =
+        tokio::task::spawn_blocking(move || lib.import_paths_detailed(&[dest_clone]))
+            .await
+            .map_err(|e| e.to_string())?;
+    let snap = state.library.snapshot();
+    let _ = app.emit("lume://library-updated", &snap);
+
+    if snap.halo_config.auto_fetch_meta {
+        let to_enrich: Vec<String> = added
+            .iter()
+            .filter(|t| !t.has_cover || t.lyrics.is_empty())
+            .take(6)
+            .map(|t| t.id.clone())
+            .collect();
+        if !to_enrich.is_empty() {
+            let app_bg = app.clone();
+            let st_bg = state.inner().clone();
+            tauri::async_runtime::spawn(async move {
+                for tid in to_enrich {
+                    let _ = enrich_single_track(app_bg.clone(), st_bg.clone(), tid, false).await;
+                }
+            });
+        }
+    }
+
+    Ok(matched)
+}
+
+#[tauri::command]
+fn import_cover_bytes(
+    app: AppHandle,
+    state: State<'_, Arc<SharedAppState>>,
+    track_id: String,
+    data_base64: String,
+) -> Result<Track, String> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data_base64.trim())
+        .map_err(|e| format!("解析图片数据失败：{}", e))?;
+    let updated = state.library.apply_track_cover_bytes(&track_id, &bytes)?;
+    state.refresh_active_palette();
+    state.refresh_smtc_if_current(&track_id);
+    let _ = app.emit("lume://library-updated", &state.library.snapshot());
+    Ok(updated)
+}
+
+#[tauri::command]
+async fn pull_from_lan_peer_cmd(
+    app: AppHandle,
+    state: State<'_, Arc<SharedAppState>>,
+    peer_url: String,
+) -> Result<u32, String> {
+    let count = pull_from_lan_peer(state.library.clone(), &peer_url).await?;
+    let _ = app.emit("lume://library-updated", &state.library.snapshot());
+    Ok(count)
+}
+
+#[tauri::command]
 fn toggle_halo_manual(app: AppHandle, state: State<'_, Arc<SharedAppState>>) -> bool {
+    #[cfg(target_os = "android")]
+    {
+        if !android_bridge::has_overlay_permission() {
+            android_bridge::request_overlay_permission();
+            return false;
+        }
+    }
     let currently_visible = state.halo_visible_now.load(Ordering::Relaxed);
     let target = !currently_visible;
     *state.manual_halo_override.lock() = Some(target);
     let cfg = state.library.halo_config();
     sync_halo_window_visibility(&app, &state, target, &cfg);
-    target
+    state.halo_visible_now.load(Ordering::Relaxed)
 }
 
 #[tauri::command]
 fn enter_halo_now(app: AppHandle, state: State<'_, Arc<SharedAppState>>) -> bool {
+    #[cfg(target_os = "android")]
+    {
+        if !android_bridge::has_overlay_permission() {
+            android_bridge::request_overlay_permission();
+            return false;
+        }
+    }
     let mut cfg = state.library.halo_config();
     if !cfg.enabled {
         cfg.enabled = true;
@@ -1004,28 +1202,35 @@ fn enter_halo_now(app: AppHandle, state: State<'_, Arc<SharedAppState>>) -> bool
         let _ = app.emit("lume://halo-config", &cfg);
     }
     *state.manual_halo_override.lock() = Some(true);
+    #[cfg(desktop)]
     if let Some(main_win) = app.get_webview_window("main") {
         let _ = main_win.minimize();
     }
     sync_halo_window_visibility(&app, &state, true, &cfg);
-    true
+    state.halo_visible_now.load(Ordering::Relaxed)
 }
 
 #[tauri::command]
 fn hide_to_tray(app: AppHandle) {
+    #[cfg(desktop)]
     if let Some(main_win) = app.get_webview_window("main") {
         let _ = main_win.hide();
     }
+    #[cfg(not(desktop))]
+    let _ = app;
 }
 
 #[tauri::command]
 fn show_main_window(app: AppHandle, state: State<'_, Arc<SharedAppState>>) {
     *state.manual_halo_override.lock() = None;
+    #[cfg(desktop)]
     if let Some(main_win) = app.get_webview_window("main") {
         let _ = main_win.unminimize();
         let _ = main_win.show();
         let _ = main_win.set_focus();
     }
+    #[cfg(not(desktop))]
+    let _ = app;
 }
 
 #[tauri::command]
@@ -1087,55 +1292,89 @@ fn stop_lan_sync(state: State<'_, Arc<SharedAppState>>) -> SyncStatus {
 
 // ======================= App Bootstrap =======================
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let _ = tracing_subscriber::fmt()
         .with_env_filter("lume_desktop=info,lume_core=info,warn")
         .try_init();
 
-    let local_base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
-    let data_dir = local_base.join("Yueleng");
-    let legacy_dir = local_base.join("YuelengLume");
-    if !data_dir.exists() && legacy_dir.exists() {
-        let _ = std::fs::rename(&legacy_dir, &data_dir);
-    }
+    let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
 
-    let library = Arc::new(LibraryStore::open(data_dir));
-    let analyzer = Arc::new(Mutex::new(RealtimeAnalyzer::new(48000)));
-    let audio = SafeAudioEngine::new(analyzer.clone());
-
-    let shared = Arc::new(SharedAppState {
-        library,
-        audio,
-        analyzer,
-        color_evolver: Mutex::new(ColorEvolver::new()),
-        playback: Mutex::new(PlaybackState::default()),
-        smtc: Mutex::new(None),
-        lan_sync: Mutex::new(None),
-        manual_halo_override: Mutex::new(None),
-        halo_visible_now: AtomicBool::new(false),
-        enriching_ids: Mutex::new(HashSet::new()),
-    });
-
-    let shared_for_setup = shared.clone();
-
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .manage(shared)
+    builder
         .setup(move |app| {
             let app_handle = app.handle().clone();
-            let state = shared_for_setup.clone();
 
-            // Initialize Halo overlay window attributes (hidden & click-through initially)
+            #[cfg(target_os = "android")]
+            let data_dir = app
+                .path()
+                .app_local_data_dir()
+                .unwrap_or_else(|_| PathBuf::from("."))
+                .join("Yueleng");
+
+            #[cfg(not(target_os = "android"))]
+            let data_dir = {
+                let local_base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
+                let dir = local_base.join("Yueleng");
+                let legacy_dir = local_base.join("YuelengLume");
+                if !dir.exists() && legacy_dir.exists() {
+                    let _ = std::fs::rename(&legacy_dir, &dir);
+                }
+                dir
+            };
+
+            let library = Arc::new(LibraryStore::open(data_dir));
+            let analyzer = Arc::new(Mutex::new(RealtimeAnalyzer::new(48000)));
+            let audio = SafeAudioEngine::new(analyzer.clone());
+
+            let state = Arc::new(SharedAppState {
+                library,
+                audio,
+                analyzer,
+                color_evolver: Mutex::new(ColorEvolver::new()),
+                playback: Mutex::new(PlaybackState::default()),
+                smtc: Mutex::new(None),
+                lan_sync: Mutex::new(None),
+                manual_halo_override: Mutex::new(None),
+                halo_visible_now: AtomicBool::new(false),
+                enriching_ids: Mutex::new(HashSet::new()),
+            });
+
+            app.manage(state.clone());
+
+            // Initialize Halo overlay attributes
             let cfg = state.library.halo_config();
             apply_halo_window_geometry(&app_handle, &cfg, false);
 
-            // Initialize Windows SMTC (keyboard media keys & system flyout)
+            // Media key action channel (used by Windows SMTC + Android Foreground Notification / MediaSession)
             let (media_tx, media_rx) = std::sync::mpsc::channel::<MediaKeyAction>();
-            let main_hwnd = app_handle
-                .get_webview_window("main")
-                .and_then(|w| window_hwnd_raw(&w));
-            *state.smtc.lock() = Some(SmtcController::new(main_hwnd, media_tx));
+            android_bridge::register_media_sender(media_tx.clone());
+
+            {
+                let app_tile = app_handle.clone();
+                let st_tile = state.clone();
+                android_bridge::register_tile_toggle_callback(Box::new(move || {
+                    let cur = st_tile.halo_visible_now.load(Ordering::Relaxed);
+                    let next = !cur;
+                    *st_tile.manual_halo_override.lock() = Some(next);
+                    let c = st_tile.library.halo_config();
+                    sync_halo_window_visibility(&app_tile, &st_tile, next, &c);
+                }));
+            }
+
+            // Initialize Windows SMTC (keyboard media keys & system flyout)
+            #[cfg(desktop)]
+            {
+                let main_hwnd = app_handle
+                    .get_webview_window("main")
+                    .and_then(|w| window_hwnd_raw(&w));
+                *state.smtc.lock() = Some(SmtcController::new(main_hwnd, media_tx));
+            }
+            #[cfg(not(desktop))]
+            {
+                *state.smtc.lock() = Some(SmtcController::new(None, media_tx));
+            }
 
             // Media key action listener thread
             {
@@ -1171,7 +1410,8 @@ pub fn run() {
                 });
             }
 
-            // System Tray Icon & Menu
+            // System Tray Icon & Menu (Desktop only)
+            #[cfg(desktop)]
             if let Ok(menu) = build_tray_menu(&app_handle) {
                 let mut builder = TrayIconBuilder::with_id("lume-tray")
                     .menu(&menu)
@@ -1226,7 +1466,8 @@ pub fn run() {
                     .build(app);
             }
 
-            // Global Hotkey: Ctrl+Alt+L toggles Immersive Edge Halo instantly
+            // Global Hotkey: Ctrl+Alt+L toggles Immersive Edge Halo instantly (Desktop only)
+            #[cfg(desktop)]
             {
                 let shortcut = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyL);
                 let st_hk = state.clone();
@@ -1265,62 +1506,99 @@ pub fn run() {
 
                         let cfg = st_loop.library.halo_config();
 
-                        // Check power status & fullscreen app avoidance every 350ms
+                        // Check power status & background/fullscreen avoidance every 350ms
                         if now.duration_since(last_env_check) >= Duration::from_millis(350) {
                             last_env_check = now;
-                            on_battery = win_platform::is_on_battery();
 
-                            let main_hwnd = app_loop
-                                .get_webview_window("main")
-                                .and_then(|w| window_hwnd_raw(&w));
-                            let halo_hwnd = app_loop
-                                .get_webview_window("halo")
-                                .and_then(|w| window_hwnd_raw(&w));
-                            let mut own = Vec::new();
-                            if let Some(h) = main_hwnd {
-                                own.push(h);
-                            }
-                            if let Some(h) = halo_hwnd {
-                                own.push(h);
-                            }
+                            #[cfg(desktop)]
+                            {
+                                on_battery = win_platform::is_on_battery();
 
-                            let fullscreen_suppressed =
-                                cfg.avoid_fullscreen && win_platform::is_fullscreen_app_active(&own);
-
-                            let main_bg = main_hwnd
-                                .map(win_platform::is_main_window_backgrounded)
-                                .unwrap_or(false);
-
-                            // If user returns focus to main window, clear manual force-show so halo fades out gracefully
-                            if !main_bg && last_main_bg {
-                                let mut ov = st_loop.manual_halo_override.lock();
-                                if *ov == Some(true) {
-                                    *ov = None;
+                                let main_hwnd = app_loop
+                                    .get_webview_window("main")
+                                    .and_then(|w| window_hwnd_raw(&w));
+                                let halo_hwnd = app_loop
+                                    .get_webview_window("halo")
+                                    .and_then(|w| window_hwnd_raw(&w));
+                                let mut own = Vec::new();
+                                if let Some(h) = main_hwnd {
+                                    own.push(h);
                                 }
+                                if let Some(h) = halo_hwnd {
+                                    own.push(h);
+                                }
+
+                                let fullscreen_suppressed =
+                                    cfg.avoid_fullscreen && win_platform::is_fullscreen_app_active(&own);
+
+                                let main_bg = main_hwnd
+                                    .map(win_platform::is_main_window_backgrounded)
+                                    .unwrap_or(false);
+
+                                if !main_bg && last_main_bg {
+                                    let mut ov = st_loop.manual_halo_override.lock();
+                                    if *ov == Some(true) {
+                                        *ov = None;
+                                    }
+                                }
+                                last_main_bg = main_bg;
+
+                                let is_playing = st_loop.audio.is_playing();
+                                let manual = *st_loop.manual_halo_override.lock();
+                                let should_show = if fullscreen_suppressed {
+                                    false
+                                } else if let Some(forced) = manual {
+                                    forced
+                                } else {
+                                    cfg.enabled && cfg.auto_background && main_bg && is_playing
+                                };
+
+                                sync_halo_window_visibility(&app_loop, &st_loop, should_show, &cfg);
+
+                                let reason = if fullscreen_suppressed {
+                                    Some("检测到全屏视频/游戏，已自动避让".to_string())
+                                } else {
+                                    None
+                                };
+                                let mut pb = st_loop.playback.lock();
+                                pb.halo_active = st_loop.halo_visible_now.load(Ordering::Relaxed);
+                                pb.halo_suppressed_reason = reason;
                             }
-                            last_main_bg = main_bg;
 
-                            let is_playing = st_loop.audio.is_playing();
-                            let manual = *st_loop.manual_halo_override.lock();
-                            let should_show = if fullscreen_suppressed {
-                                false
-                            } else if let Some(forced) = manual {
-                                forced
-                            } else {
-                                cfg.enabled && cfg.auto_background && main_bg && is_playing
-                            };
+                            #[cfg(target_os = "android")]
+                            {
+                                on_battery = false;
+                                let main_bg = android_bridge::is_app_backgrounded();
+                                if !main_bg && last_main_bg {
+                                    let mut ov = st_loop.manual_halo_override.lock();
+                                    if *ov == Some(true) {
+                                        *ov = None;
+                                    }
+                                }
+                                last_main_bg = main_bg;
 
-                            sync_halo_window_visibility(&app_loop, &st_loop, should_show, &cfg);
+                                let has_perm = android_bridge::has_overlay_permission();
+                                let is_playing = st_loop.audio.is_playing();
+                                let manual = *st_loop.manual_halo_override.lock();
+                                let should_show = if !has_perm {
+                                    false
+                                } else if let Some(forced) = manual {
+                                    forced
+                                } else {
+                                    cfg.enabled && cfg.auto_background && main_bg && is_playing
+                                };
 
-                            // Keep PlaybackState suppression reason synced
-                            let reason = if fullscreen_suppressed {
-                                Some("检测到全屏视频/游戏，已自动避让".to_string())
-                            } else {
-                                None
-                            };
-                            let mut pb = st_loop.playback.lock();
-                            pb.halo_active = st_loop.halo_visible_now.load(Ordering::Relaxed);
-                            pb.halo_suppressed_reason = reason;
+                                sync_halo_window_visibility(&app_loop, &st_loop, should_show, &cfg);
+
+                                let reason = if cfg.enabled && !has_perm {
+                                    Some("需授予「悬浮窗权限」以在后台显示系统边缘光圈".to_string())
+                                } else {
+                                    None
+                                };
+                                let mut pb = st_loop.playback.lock();
+                                pb.halo_active = android_bridge::is_halo_visible();
+                                pb.halo_suppressed_reason = reason;
+                            }
                         }
 
                         let fps_target: u32 = if cfg.adaptive_fps && on_battery { 30 } else { 60 };
@@ -1370,15 +1648,28 @@ pub fn run() {
                         };
 
                         // Only emit to visible windows to preserve zero wasted background CPU
-                        if let Some(main_win) = app_loop.get_webview_window("main") {
-                            if main_win.is_visible().unwrap_or(false)
-                                && !main_win.is_minimized().unwrap_or(false)
-                            {
-                                let _ = app_loop.emit_to("main", "lume://telemetry", &telemetry);
+                        #[cfg(desktop)]
+                        {
+                            if let Some(main_win) = app_loop.get_webview_window("main") {
+                                if main_win.is_visible().unwrap_or(false)
+                                    && !main_win.is_minimized().unwrap_or(false)
+                                {
+                                    let _ = app_loop.emit_to("main", "lume://telemetry", &telemetry);
+                                }
+                            }
+                            if st_loop.halo_visible_now.load(Ordering::Relaxed) {
+                                let _ = app_loop.emit_to("halo", "lume://telemetry", &telemetry);
                             }
                         }
-                        if st_loop.halo_visible_now.load(Ordering::Relaxed) {
-                            let _ = app_loop.emit_to("halo", "lume://telemetry", &telemetry);
+
+                        #[cfg(target_os = "android")]
+                        {
+                            if !android_bridge::is_app_backgrounded() {
+                                let _ = app_loop.emit_to("main", "lume://telemetry", &telemetry);
+                            }
+                            if android_bridge::is_halo_visible() {
+                                android_bridge::push_telemetry(&telemetry, &cfg);
+                            }
                         }
 
                         let frame_ms = (1000 / fps_target.max(15)) as u64;
@@ -1390,6 +1681,12 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            get_platform_info,
+            request_android_permissions,
+            scan_android_music,
+            import_audio_bytes,
+            import_cover_bytes,
+            pull_from_lan_peer_cmd,
             get_library,
             get_palettes,
             import_paths,
@@ -1437,6 +1734,7 @@ pub fn run() {
         .expect("error while running 乐棱");
 }
 
+#[cfg(desktop)]
 fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let show = MenuItem::with_id(app, "show", "打开 乐棱 画布", true, None::<&str>)?;
     let halo = MenuItem::with_id(app, "toggle_halo", "切换屏幕声纹光圈 (Ctrl+Alt+L)", true, None::<&str>)?;

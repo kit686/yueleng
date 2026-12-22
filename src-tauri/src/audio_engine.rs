@@ -120,7 +120,7 @@ impl SafeAudioEngine {
                     };
 
                     let Some(device) = device else {
-                        let msg = "未检测到可用的 Windows 音频输出设备".to_string();
+                        let msg = "未检测到可用的音频输出设备".to_string();
                         tracing::error!("{}", msg);
                         *err_out.lock() = Some(msg);
                         return;

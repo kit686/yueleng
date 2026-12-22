@@ -74,9 +74,7 @@ pub async fn start_lan_sync_server(
     }
     let listener = listener_opt.ok_or_else(|| "无法绑定局域网同步端口 18920-18939".to_string())?;
 
-    let ip = local_ip_address::local_ip()
-        .map(|ip| ip.to_string())
-        .unwrap_or_else(|_| "127.0.0.1".to_string());
+    let ip = detect_lan_ip();
     let url = format!("http://{}:{}", ip, bound_port);
 
     let qr_svg = QrCode::new(url.as_bytes())
@@ -256,6 +254,170 @@ async fn upload_track_from_mobile(
 
 async fn mobile_web_ui() -> Html<&'static str> {
     Html(MOBILE_RECEIVER_HTML)
+}
+
+fn detect_lan_ip() -> String {
+    if let Ok(ip) = local_ip_address::local_ip() {
+        if !ip.is_loopback() {
+            return ip.to_string();
+        }
+    }
+    // Android-safe fallback: probe routing table via non-sending UDP connect
+    if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
+        if sock.connect("8.8.8.8:80").is_ok() {
+            if let Ok(addr) = sock.local_addr() {
+                if !addr.ip().is_loopback() {
+                    return addr.ip().to_string();
+                }
+            }
+        }
+    }
+    "127.0.0.1".to_string()
+}
+
+/// Pulls missing tracks, covers, lyrics, and palette overrides from another 乐棱 LAN Sync host
+/// (e.g. Android pulling from Windows desktop over the same Wi-Fi).
+pub async fn pull_from_lan_peer(library: Arc<LibraryStore>, raw_url: &str) -> Result<u32, String> {
+    let trimmed = raw_url.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err("请输入电脑端局域网地址".to_string());
+    }
+    let base = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        trimmed.to_string()
+    } else {
+        format!("http://{}", trimmed)
+    };
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(60))
+        .connect_timeout(std::time::Duration::from_secs(6))
+        .build()
+        .map_err(|e| format!("初始化同步客户端失败：{}", e))?;
+
+    let manifest_url = format!("{}/api/manifest", base);
+    let manifest: SyncManifest = client
+        .get(&manifest_url)
+        .send()
+        .await
+        .map_err(|e| format!("无法连接到 {}：{}", base, e))?
+        .error_for_status()
+        .map_err(|e| format!("同步主机返回错误：{}", e))?
+        .json()
+        .await
+        .map_err(|e| format!("解析同步清单失败：{}", e))?;
+
+    let local_snap = library.snapshot();
+    let existing_keys: std::collections::HashSet<String> = local_snap
+        .tracks
+        .iter()
+        .map(|t| format!("{}::{}", t.title.to_lowercase(), t.artist.to_lowercase()))
+        .collect();
+    let existing_files: std::collections::HashSet<String> = local_snap
+        .tracks
+        .iter()
+        .map(|t| t.file_name.to_lowercase())
+        .collect();
+
+    let mut imported_count = 0u32;
+
+    for remote in manifest.tracks {
+        let key = format!(
+            "{}::{}",
+            remote.title.to_lowercase(),
+            remote.artist.to_lowercase()
+        );
+        if existing_keys.contains(&key) || existing_files.contains(&remote.file_name.to_lowercase()) {
+            continue;
+        }
+
+        let audio_url = format!("{}/api/tracks/{}/audio", base, remote.id);
+        let Ok(resp) = client.get(&audio_url).send().await else {
+            continue;
+        };
+        if !resp.status().is_success() {
+            continue;
+        }
+        let Ok(bytes) = resp.bytes().await else {
+            continue;
+        };
+        if bytes.is_empty() {
+            continue;
+        }
+
+        let safe_name: String = remote
+            .file_name
+            .chars()
+            .filter(|c| !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+            .collect();
+        let file_name = if safe_name.is_empty() {
+            format!("sync_{}.mp3", uuid::Uuid::new_v4())
+        } else {
+            safe_name
+        };
+        let dest = library.synced_audio_dir().join(&file_name);
+        if tokio::fs::write(&dest, &bytes).await.is_err() {
+            continue;
+        }
+
+        let lib_clone = library.clone();
+        let dest_clone = dest.clone();
+        let added = tokio::task::spawn_blocking(move || lib_clone.import_paths(&[dest_clone]))
+            .await
+            .unwrap_or_default();
+
+        if let Some(new_track) = added.first() {
+            imported_count += 1;
+            // Sync lyrics, cover, and custom palette from remote track if local scan missed them
+            if new_track.lyrics.is_empty() && !remote.lyrics.is_empty() {
+                let _ = library.set_track_lyrics(&new_track.id, remote.lyrics);
+                if remote.lyric_offset_ms != 0 {
+                    let _ = library.set_track_lyric_offset(&new_track.id, remote.lyric_offset_ms);
+                }
+            }
+            if !new_track.has_cover && remote.has_cover {
+                let cov_url = format!("{}/api/tracks/{}/cover", base, remote.id);
+                if let Ok(cov_resp) = client.get(&cov_url).send().await {
+                    if cov_resp.status().is_success() {
+                        if let Ok(cov_bytes) = cov_resp.bytes().await {
+                            let _ = library.apply_track_cover_bytes(&new_track.id, &cov_bytes);
+                        }
+                    }
+                }
+            }
+            if remote.custom_mood.is_some() || remote.custom_palette.is_some() {
+                let _ = library.set_track_palette_override(
+                    &new_track.id,
+                    remote.custom_mood,
+                    remote.custom_palette,
+                );
+            }
+            if remote.favorite && !new_track.favorite {
+                let _ = library.toggle_favorite(&new_track.id);
+            }
+        }
+    }
+
+    // Also push local favorite / custom mood patches back to peer
+    let patches: Vec<TrackSyncPatch> = local_snap
+        .tracks
+        .into_iter()
+        .map(|t| TrackSyncPatch {
+            id: t.id,
+            favorite: t.favorite,
+            custom_mood: t.custom_mood,
+            custom_palette: t.custom_palette,
+            updated_at: t.updated_at,
+        })
+        .collect();
+    if !patches.is_empty() {
+        let _ = client
+            .post(format!("{}/api/sync/metadata", base))
+            .json(&patches)
+            .send()
+            .await;
+    }
+
+    Ok(imported_count)
 }
 
 const MOBILE_RECEIVER_HTML: &str = r#"<!doctype html>
