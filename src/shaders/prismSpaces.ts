@@ -968,19 +968,21 @@ void main() {
   vec3 camU = cross(camR, camF);
   vec3 rd = normalize(camF * 1.72 + camR * p.x + camU * p.y);
 
-  // Hero platter floats gracefully on the left in editorial mode, dead-center in Zen/Empty mode — framed cleanly above the dock!
+  // Aspect-adaptive editorial framing: entire 3D platter + orbital silk stays inside left stage (never cropped on left, never collides with right lyrics!)
+  float edCenterX = -0.515 * aspect;
+  float edDiscR = clamp(0.392 * aspect, 0.54, 0.72);
   vec3 discCenter = vec3(
-    mix(-0.74, 0.0, u_centerMix),
-    0.05 + sin(t * 0.95) * 0.015 + beatKick * 0.020,
+    mix(edCenterX, 0.0, u_centerMix),
+    0.04 + sin(t * 0.95) * 0.014 + beatKick * 0.018,
     0.0
   );
-  float discR = mix(0.94, 1.01, u_centerMix) * (1.0 + subThump * 0.014 + beatKick * 0.018);
+  float discR = mix(edDiscR, 0.94, u_centerMix) * (1.0 + subThump * 0.014 + beatKick * 0.018);
   float labelR = discR * 0.405;
-  float halfThick = 0.026;
+  float halfThick = mix(0.022, 0.026, u_centerMix);
 
   // Tilt platter ~20 deg toward viewer (+23 deg camera elevation = iconic 43 deg B&O sculpture angle!)
   float pitch = 0.34 - mOff.y * 0.11 + sin(t * 0.55) * 0.018;
-  float rollX = mix(0.11, 0.0, u_centerMix) + mOff.x * 0.12;
+  float rollX = mix(0.08, 0.0, u_centerMix) + mOff.x * 0.10;
   vec3 discN = normalize(vec3(rollX, cos(pitch), sin(pitch)));
   vec3 discU = normalize(cross(vec3(0.0, 0.0, -1.0), discN));
   vec3 discV = cross(discN, discU);
@@ -1065,8 +1067,9 @@ void main() {
   // 4. Analytical 3D Ray-Plane Intersection with Floating Liquid-Obsidian Vinyl Slab + Tilted Silk Rings!
   float denom = dot(rd, discN);
   float vinylDepth = 999.0;
-  float activeGrooveR = mix(discR * 0.925, labelR * 1.10, clamp(songProgress, 0.0, 1.0));
-  float contactAng = -0.42 + songProgress * 0.24;
+  float activeGrooveR = mix(discR * 0.915, labelR * 1.12, clamp(songProgress, 0.0, 1.0));
+  // Left-front groove landing trajectory (completely clear of right-column lyrics!)
+  float contactAng = 2.66 - songProgress * 0.26;
   vec3 stylusPos = topCenter + (discU * cos(contactAng) + discV * sin(contactAng)) * activeGrooveR;
 
   if (abs(denom) > 0.001) {
@@ -1088,12 +1091,12 @@ void main() {
       float pxWorld = tTop / (1.72 * max(u_res.y, 1.0));
       float aaW = max(pxWorld * 1.8, 0.003);
 
-      // (4a) Twin Braided Liquid-Silk Acoustic Filaments orbiting in the exact 3D tilted platter plane!
-      if (rTop > discR * 0.96 && rTop < discR * 1.72) {
+      // (4a) Twin Braided Liquid-Silk Acoustic Filaments orbiting tightly in the 3D tilted platter plane!
+      if (rTop > discR * 0.96 && rTop < discR * 1.48) {
         float polarU = fract(angTop / (2.0 * PI) + 0.5 + t * 0.018);
         float pSpec = sampleVinylSpecSoft(polarU);
-        float wave1 = discR * 1.105 + sin(angTop * 4.0 - t * 1.5 + rhythmPhase * 0.4) * 0.022 + pSpec * (0.145 + subThump * 0.065 + beatKick * 0.055);
-        float wave2 = discR * 1.185 + cos(angTop * 6.0 + t * 1.2 - rhythmPhase * 0.3) * 0.026 + pSpec * (0.105 + u_mid * 0.065 + snareSnap * 0.045);
+        float wave1 = discR * 1.072 + sin(angTop * 4.0 - t * 1.5 + rhythmPhase * 0.4) * 0.015 + pSpec * (0.088 + subThump * 0.042 + beatKick * 0.036);
+        float wave2 = discR * 1.124 + cos(angTop * 6.0 + t * 1.2 - rhythmPhase * 0.3) * 0.018 + pSpec * (0.068 + u_mid * 0.040 + snareSnap * 0.030);
 
         float dW1 = rTop - wave1;
         float dW2 = rTop - wave2;
@@ -1178,16 +1181,16 @@ void main() {
         vec3 reflDir = reflect(rd, surfN);
         vec3 envRefl = sampleVinylStudioSky(reflDir, uv, pri, sec, acc, t, sectionLift);
 
-        // True Anisotropic Vinyl Butterfly Specular Wings + Micro-Groove Optical Diffraction Iridescence!
+        // True Anisotropic Vinyl Butterfly Specular Wings (silky 180g warm obsidian sheen, never stark metal!)
         vec3 worldTan = normalize(discU * tan2.x + discV * tan2.y);
         vec3 keyLight = normalize(vec3(0.45 + mOff.x * 0.7, 0.78, 0.56));
         vec3 halfVec = normalize(keyLight - rd);
         float anisoDot = dot(worldTan, halfVec);
-        float butterfly = pow(max(0.0, 1.0 - abs(anisoDot)), 14.0);
-        float butterflySharp = pow(max(0.0, 1.0 - abs(anisoDot)), 48.0);
+        float butterfly = pow(max(0.0, 1.0 - abs(anisoDot)), 11.0);
+        float butterflySharp = pow(max(0.0, 1.0 - abs(anisoDot)), 30.0);
         // Secondary perpendicular chromatic diffraction grating wing
         float diffDot = dot(normalize(discU * rad2.x + discV * rad2.y), halfVec);
-        float diffWing = pow(max(0.0, 1.0 - abs(diffDot)), 18.0);
+        float diffWing = pow(max(0.0, 1.0 - abs(diffDot)), 16.0);
         vec3 diffPrism = 0.54 + 0.46 * cos(vec3(0.0, 2.094, 4.188) + normR * 9.0 + angTop * 2.0 - t * 0.45);
 
         // Liquid-obsidian smoked polycarbonate groove body
@@ -1195,10 +1198,10 @@ void main() {
         // Subtle glowing played-region track sheen + crisp micro-groove catchlights
         float playedMask = smoothstep(activeGrooveR - 0.012, activeGrooveR + 0.012, rTop);
         grooveBody += mix(sec, acc, 0.45) * playedMask * (0.045 + specAtAngle * 0.085);
-        grooveBody = mix(grooveBody, envRefl * 0.88, clamp(fresnel * 0.76 + 0.10, 0.0, 0.86));
-        // Butterfly anisotropic studio reflection + subtle diffraction iridescence on groove crests!
-        grooveBody += mix(warmChampagne, vec3(1.18, 1.15, 1.12), 0.52) * butterfly * (0.28 + sectionLift * 0.16 + airShimmer * 0.14);
-        grooveBody += vec3(1.30, 1.26, 1.20) * butterflySharp * (0.36 + snareSnap * 0.22);
+        grooveBody = mix(grooveBody, envRefl * 0.86, clamp(fresnel * 0.72 + 0.08, 0.0, 0.82));
+        // Silky warm butterfly anisotropic reflection + groove diffraction iridescence
+        grooveBody += mix(warmChampagne, envRefl + vec3(0.32), 0.44) * butterfly * (0.22 + sectionLift * 0.14 + airShimmer * 0.10);
+        grooveBody += mix(warmChampagne, vec3(1.16, 1.13, 1.08), 0.48) * butterflySharp * (0.22 + snareSnap * 0.16);
         grooveBody += diffPrism * diffWing * (0.14 + grooveWave * 0.06 + sectionLift * 0.12 + beatKick * 0.10);
         grooveBody += mix(acc, vec3(1.0), 0.45) * clamp(isBandGap, 0.0, 1.0) * 0.12;
 
@@ -1250,29 +1253,29 @@ void main() {
     }
   }
 
-  // 5. Volumetric Optical Laser Stylus Beam descending onto the spinning groove + Refracted Prism Fan!
-  vec3 emitterPos = topCenter + discU * (discR * 0.82) + discV * (-discR * 0.24) + discN * 0.98;
+  // 5. Sleek Volumetric Optical Laser Stylus Beam descending from upper-left onto the outer-left groove (zero overlap with right lyrics!)
+  vec3 emitterPos = topCenter + discU * (-discR * 0.92) + discV * (-discR * 0.34) + discN * 0.86;
   vec2 seg = raySegmentDist(ro, rd, emitterPos, stylusPos);
   float dBeam = seg.x;
   float beamT = seg.y;
-  float beamActive = 0.28 + playSmooth * 0.72;
-  float beamCore = exp(-pow(dBeam / 0.0052, 2.0));
-  float beamHalo = exp(-pow(dBeam / 0.038, 2.0)) * 0.26;
-  float beamFade = smoothstep(0.0, 0.14, beamT);
-  vec3 laserTint = mix(acc, vec3(1.18, 1.24, 1.32), 0.56);
-  col += laserTint * (beamCore * 0.92 + beamHalo) * beamFade * beamActive * (0.78 + airShimmer * 0.35 + snareSnap * 0.28);
+  float beamActive = 0.26 + playSmooth * 0.74;
+  float beamCore = exp(-pow(dBeam / 0.0042, 2.0));
+  float beamHalo = exp(-pow(dBeam / 0.028, 2.0)) * 0.20;
+  float beamFade = smoothstep(0.0, 0.18, beamT);
+  vec3 laserTint = mix(acc, vec3(1.16, 1.22, 1.30), 0.52);
+  col += laserTint * (beamCore * 0.78 + beamHalo) * beamFade * beamActive * (0.76 + airShimmer * 0.32 + snareSnap * 0.24);
 
   // Floating optical diamond contact spark right where the laser meets the active spinning groove!
   vec3 toSpark = stylusPos - ro;
   float tSpark = dot(toSpark, rd);
   if (tSpark > 0.1 && tSpark <= vinylDepth + 0.08) {
     float dSpark = length(toSpark - rd * tSpark);
-    float sparkCore = exp(-pow(dSpark / 0.016, 2.0));
-    float sparkBloom = exp(-pow(dSpark / 0.085, 2.0)) * 0.36;
-    // Horizontal subtle anamorphic laser flare kiss
+    float sparkCore = exp(-pow(dSpark / 0.013, 2.0));
+    float sparkBloom = exp(-pow(dSpark / 0.068, 2.0)) * 0.30;
+    // Subtle horizontal anamorphic laser flare kiss
     vec3 sparkOff = (ro + rd * tSpark) - stylusPos;
-    float flareH = exp(-abs(dot(sparkOff, camR)) * 9.0) * exp(-abs(dot(sparkOff, camU)) * 95.0);
-    col += mix(vec3(1.32, 1.28, 1.24), acc, 0.38) * (sparkCore * 0.85 + sparkBloom + flareH * 0.55) * beamActive * (0.72 + beatKick * 0.34 + snareSnap * 0.30);
+    float flareH = exp(-abs(dot(sparkOff, camR)) * 11.5) * exp(-abs(dot(sparkOff, camU)) * 105.0);
+    col += mix(vec3(1.28, 1.24, 1.20), acc, 0.38) * (sparkCore * 0.78 + sparkBloom + flareH * 0.46) * beamActive * (0.72 + beatKick * 0.30 + snareSnap * 0.26);
   }
 
   col += evalRipples(uv, aspect);
@@ -1567,18 +1570,20 @@ void main() {
 `;
 
 // ============================================================================
-// SPACE 4: KINETIC MONOLITH 7.0 — Multi-Layer Anamorphic Smoked-Crystal Fluted Gallery
-//          3-Depth-Layer Drifting Liquid Light Orbs & Molten Aurora behind High-Contrast Crystal Flutes
+// SPACE 4: KINETIC MONOLITH 8.1 — Luminous Smoked-Crystal Frosted Fluted Glass Sanctuary
+//          14-18 Wide Thick Smoked-Crystal Pillars × Anisotropic Frosted Cover Light
+//          × Backlit Stair-Stepped Silk Light Ribbons × Wet-Crystal Fresnel Optics
 // ============================================================================
 export const KINETIC_MONOLITH_FRAG = `${SHARED_GLSL_HEADER}
 
 float sampleFluteSpec(float x) {
-  return sampleSpec(x - 0.016) * 0.22 + sampleSpec(x) * 0.56 + sampleSpec(x + 0.016) * 0.22;
+  return sampleSpec(x - 0.022) * 0.24 + sampleSpec(x) * 0.52 + sampleSpec(x + 0.022) * 0.24;
 }
 
-// Evaluates a dramatic chiaroscuro 3-depth-layer luminous sculpture moving BEHIND the 36 crystal glass lenses!
-// Deep obsidian darkroom negative space × crisp braided molten light ribbons & jewel bokeh spheres -> razor vertical fluted light bars!
-vec3 evalBehindFlutes(
+// Physical 9-tap anisotropic vertical-elliptical frosted glass diffusion sampler + backlit silk aurora currents!
+// Melts ANY busy album cover into deep velvet darks + rich luminous watercolor clouds behind thick smoked crystal,
+// while sweeping silk ribbons behind the glass create iconic stair-stepped optical glass refractions!
+vec3 sampleFrostedBackdrop(
   vec2 qUv,
   vec2 covScale,
   float covZoom,
@@ -1591,54 +1596,56 @@ vec3 evalBehindFlutes(
   float sectionLift,
   float beatKick
 ) {
-  vec3 warmAmber = mix(vec3(1.16, 0.80, 0.50), acc, 0.36);
-  vec3 deepSapphire = mix(vec3(0.24, 0.54, 1.08), sec, 0.45);
-  vec3 pearlCyan = mix(vec3(0.55, 0.92, 1.12), acc, 0.42);
-
-  // Layer 1 (Far): Deep architectural obsidian darkroom ground (high chiaroscuro contrast — ZERO milky grey haze!)
-  float bgField = fbm(qUv * 2.1 + vec2(t * 0.08 + grooveFlow * 0.05, -t * 0.06));
-  vec3 base = mix(vec3(0.005, 0.007, 0.014), pri * 0.55, 0.62);
-  base += sec * pow(smoothstep(0.32, 0.94, bgField), 2.0) * 0.20;
+  // Deep smoked-obsidian darkroom ground (rich midnight depth — ZERO flat chalky grey!)
+  float slowCloud = fbm(qUv * vec2(1.45, 1.15) + vec2(t * 0.065 + grooveFlow * 0.04, -t * 0.05));
+  vec3 ground = mix(vec3(0.005, 0.007, 0.014), pri * 0.58, 0.68);
+  ground += sec * pow(smoothstep(0.30, 0.92, slowCloud), 1.8) * (0.28 + sectionLift * 0.14);
 
   if (u_hasCover > 0.02) {
-    vec2 baseCovUv = (qUv - 0.5) * covScale * covZoom + 0.5 - mOff * 0.022;
-    vec3 sharpCov = sampleCoverFast(baseCovUv);
-    vec3 fluidCov = sampleFluidCoverMesh(qUv * 0.86 + 0.07, t * 0.9 + grooveFlow * 0.10);
-    // Dramatic cinema chiaroscuro curve: deep dark velvet valleys + rich luminous cover peaks!
-    vec3 art = mix(fluidCov, sharpCov, 0.62);
-    art = pow(max(art, vec3(0.001)), vec3(1.38)) * 1.36;
-    art = governColor(boostVibrance(art, 1.48), 0.66);
-    base = mix(base, art, smoothstep(0.02, 0.85, u_hasCover) * 0.86);
+    vec2 drift = vec2(sin(t * 0.24 + u_seed) * 0.020, cos(t * 0.19) * 0.016) - mOff * 0.026;
+    vec2 baseCovUv = (qUv - 0.5) * covScale * covZoom + 0.5 + drift;
+
+    // Wide anisotropic frosted scatter kernel (strong vertical diffusion along the flute axis, zero jagged edges!)
+    float rx = 0.058;
+    float ry = 0.142;
+    vec3 accCol = sampleCoverFast(baseCovUv) * 0.20;
+    accCol += sampleCoverFast(baseCovUv + vec2( rx * 0.55,  0.0      )) * 0.11;
+    accCol += sampleCoverFast(baseCovUv + vec2(-rx * 0.55,  0.0      )) * 0.11;
+    accCol += sampleCoverFast(baseCovUv + vec2( 0.0,        ry * 0.52)) * 0.11;
+    accCol += sampleCoverFast(baseCovUv + vec2( 0.0,       -ry * 0.52)) * 0.11;
+    accCol += sampleCoverFast(baseCovUv + vec2( rx,         ry       )) * 0.09;
+    accCol += sampleCoverFast(baseCovUv + vec2(-rx,         ry       )) * 0.09;
+    accCol += sampleCoverFast(baseCovUv + vec2( rx,        -ry       )) * 0.09;
+    accCol += sampleCoverFast(baseCovUv + vec2(-rx,        -ry       )) * 0.09;
+
+    vec3 fluidSoft = sampleFluidCoverMesh(qUv * 0.72 + 0.14 + drift * 0.5, t * 0.36 + grooveFlow * 0.08);
+    vec3 frostedArt = mix(accCol, fluidSoft, 0.28);
+    // Deep chiaroscuro backlit crystal curve: velvety deep shadows + jewel-rich glowing color fields!
+    frostedArt = pow(max(frostedArt, vec3(0.001)), vec3(1.34)) * 1.38;
+    frostedArt = governColor(boostVibrance(frostedArt, 1.34), 0.58 + sectionLift * 0.10);
+    ground = mix(ground, frostedArt * 0.90, smoothstep(0.02, 0.85, u_hasCover) * 0.86);
   }
 
-  // Layer 2 (Mid-Far): Sculptural Curved Molten Silk-Light Ribbons sweeping behind the fluted glass!
-  float streamY1 = 0.58 + sin(qUv.x * 3.8 - t * 0.52 - grooveFlow * 0.28 + u_seed) * 0.17 + cos(qUv.x * 2.0 + t * 0.24) * 0.06;
-  float streamY2 = 0.36 + cos(qUv.x * 3.1 + t * 0.44 + grooveFlow * 0.22 - u_seed) * 0.15;
-  float streamY3 = 0.46 + sin(qUv.x * 5.2 + t * 0.35 + 1.4) * 0.11;
-  float sCore1 = exp(-pow((qUv.y - streamY1) * 14.0, 2.0));
-  float sHalo1 = exp(-pow((qUv.y - streamY1) * 4.5, 2.0)) * 0.36;
-  float sCore2 = exp(-pow((qUv.y - streamY2) * 16.0, 2.0));
-  float sHalo2 = exp(-pow((qUv.y - streamY2) * 5.0, 2.0)) * 0.32;
-  float sCore3 = exp(-pow((qUv.y - streamY3) * 20.0, 2.0)) * 0.58;
+  // Sweeping backlit silk-aurora ribbons gliding BEHIND the thick glass -> iconic stair-stepped optical refraction!
+  vec3 warmSilk = mix(vec3(1.12, 0.82, 0.58), acc, 0.44);
+  vec3 coolSilk = mix(sec, mix(acc, vec3(0.42, 0.82, 1.12), 0.46), 0.48);
 
-  base += warmAmber * (sCore1 * 0.62 + sHalo1 * 0.42) * (0.72 + sectionLift * 0.55 + beatKick * 0.26);
-  base += deepSapphire * (sCore2 * 0.58 + sHalo2 * 0.40) * (0.75 + sectionLift * 0.48);
-  base += pearlCyan * sCore3 * (0.45 + sectionLift * 0.45 + beatKick * 0.22);
+  float ribY1 = 0.56 + sin(qUv.x * 3.1 - t * 0.42 - grooveFlow * 0.22 + u_seed) * 0.16 + cos(qUv.x * 1.8 + t * 0.20) * 0.05;
+  float ribY2 = 0.35 + cos(qUv.x * 2.7 + t * 0.36 + grooveFlow * 0.18 - u_seed) * 0.14;
+  float band1 = exp(-pow((qUv.y - ribY1) * 5.2, 2.0)) * 0.42 + exp(-pow((qUv.y - ribY1) * 14.5, 2.0)) * 0.38;
+  float band2 = exp(-pow((qUv.y - ribY2) * 5.8, 2.0)) * 0.38 + exp(-pow((qUv.y - ribY2) * 15.5, 2.0)) * 0.34;
 
-  // Layer 3 (Mid-Near): 3 Crisp Floating Jewel-Light Spheres refracting into dramatic vertical anamorphic bokeh columns!
-  vec2 orb1 = vec2(0.22 + sin(t * 0.34 + u_seed) * 0.15 - mOff.x * 0.07, 0.62 + cos(t * 0.26) * 0.14);
-  vec2 orb2 = vec2(0.78 + cos(t * 0.29 - u_seed) * 0.14 - mOff.x * 0.06, 0.40 + sin(t * 0.35) * 0.16);
-  vec2 orb3 = vec2(0.50 + sin(t * 0.25 + 2.1) * 0.24, 0.26 + cos(t * 0.31) * 0.09);
+  // Soft glowing gallery orbs hovering behind the wings
+  vec2 orb1 = vec2(0.24 + sin(t * 0.26 + u_seed) * 0.13 - mOff.x * 0.05, 0.64 + cos(t * 0.21) * 0.11);
+  vec2 orb2 = vec2(0.76 + cos(t * 0.24 - u_seed) * 0.13 - mOff.x * 0.05, 0.34 + sin(t * 0.25) * 0.12);
+  float g1 = exp(-pow(length((qUv - orb1) * vec2(2.6, 3.0)), 2.0));
+  float g2 = exp(-pow(length((qUv - orb2) * vec2(2.6, 3.0)), 2.0));
 
-  float g1 = exp(-pow(length((qUv - orb1) * vec2(3.6, 4.4)), 2.0) * (1.8 - sectionLift * 0.35));
-  float g2 = exp(-pow(length((qUv - orb2) * vec2(3.4, 4.2)), 2.0) * (1.8 - sectionLift * 0.35));
-  float g3 = exp(-pow(length((qUv - orb3) * vec2(4.0, 4.8)), 2.0) * 1.9);
+  float lightAmt = u_hasCover > 0.02 ? 0.42 : 0.92;
+  ground += warmSilk * (band1 * 0.65 + g1 * 0.58) * lightAmt * (0.76 + sectionLift * 0.44 + beatKick * 0.22);
+  ground += coolSilk * (band2 * 0.62 + g2 * 0.55) * lightAmt * (0.74 + sectionLift * 0.40 + beatKick * 0.18);
 
-  base += mix(warmAmber, vec3(1.25, 1.15, 1.02), 0.36) * g1 * (0.76 + sectionLift * 0.42 + beatKick * 0.24);
-  base += mix(pearlCyan, deepSapphire, 0.35) * g2 * (0.72 + sectionLift * 0.40 + beatKick * 0.22);
-  base += mix(acc, warmAmber, 0.50) * g3 * (0.48 + sectionLift * 0.30);
-
-  return governColor(base, 0.86 + sectionLift * 0.12);
+  return governColor(ground, 0.68 + sectionLift * 0.10);
 }
 
 void main() {
@@ -1649,99 +1656,117 @@ void main() {
   float beatKick = u_rhythm.x;
   float snareSnap = u_rhythm.y;
   float subThump = u_rhythm.z;
-  float rhythmPhase = u_rhythm.w;
   float sectionLift = u_director.x;
   float airShimmer = u_director.y;
   float grooveFlow = u_director.z;
-  float t = u_time * 0.24 + u_seed * 5.0;
+  float t = u_time * 0.22 + u_seed * 4.7;
 
   vec3 pri = governColor(u_primary, 0.18);
   vec3 sec = governColor(u_secondary, 0.48);
-  vec3 acc = governColor(u_accent, 0.80);
+  vec3 acc = governColor(u_accent, 0.78);
+  vec3 warmChampagne = mix(vec3(1.10, 1.02, 0.92), acc, 0.34);
 
-  // Architectural curved smoked-crystal glass wall with subtle Ginza bay-rhythm mullions
-  float ribCount = clamp(floor(u_res.x / 32.0), 24.0, 48.0);
-  float curvedX = uv.x + sin((uv.x - 0.5) * PI) * 0.015;
-  float ribCoord = curvedX * ribCount + mOff.x * 0.65;
+  // 1. Monumental Thick Smoked-Crystal Glass Pillars (14-18 sculptural columns, zero barcode noise!)
+  float ribCount = clamp(floor(u_res.x / 86.0), 14.0, 18.0);
+  float curvedX = uv.x + sin((uv.x - 0.5) * PI) * 0.012;
+  float ribCoord = curvedX * ribCount + mOff.x * 0.24;
   float ribId = floor(ribCoord);
-  float ribLocal = fract(ribCoord) * 2.0 - 1.0; // -1..+1 across each vertical crystal glass cylinder
-
-  // True 3D cylindrical optical crystal rod normal & sharp glass Fresnel
-  float nx = ribLocal * 0.90;
-  float nz = sqrt(max(1.0 - nx * nx, 0.10));
-  vec3 ribN = normalize(vec3(nx, 0.0, nz));
-  float ribFresnel = 0.04 + 0.96 * pow(1.0 - nz, 3.8);
-  float cylSlope = ribLocal / max(nz, 0.20);
-
+  float ribLocal = fract(ribCoord) * 2.0 - 1.0; // -1..+1 across one wide cylindrical crystal pillar
   float ribU = (ribId + 0.5) / ribCount;
   float distFromCenter = abs(ribU - 0.5) * 2.0;
+
+  // Cylindrical optical crystal lens normal & sharp grazing glass Fresnel
+  float nx = ribLocal * 0.88;
+  float nz = sqrt(max(1.0 - nx * nx, 0.12));
+  vec3 ribN = normalize(vec3(nx, 0.0, nz));
+  float ribFresnel = 0.04 + 0.96 * pow(clamp(1.0 - nz, 0.0, 1.0), 4.2);
+  float cylOffset = sin(ribLocal * 1.50) * 0.56 + ribLocal * 0.44;
+
+  // Smooth live spectrum & outward optical bass wave across the glass wall
   float specAtRib = sampleFluteSpec(ribU);
-  float ribEnergy = clamp(specAtRib * 0.90 + beatKick * (0.20 - distFromCenter * 0.07) + snareSnap * distFromCenter * 0.14, 0.0, 1.05);
+  float shockFront = (1.0 - clamp(beatKick, 0.0, 1.0)) * 1.08;
+  float fluteShock = exp(-pow((distFromCenter - shockFront) * 3.4, 2.0)) * smoothstep(0.08, 0.34, beatKick);
+  float slowBreath = 0.5 + 0.5 * sin(ribU * 6.2 - u_time * 0.78 - grooveFlow * 0.35 + u_seed);
+  float flutePulse = specAtRib * 0.62 + slowBreath * (0.14 + subThump * 0.10) + fluteShock * 0.26;
 
-  // Smooth center-to-edge traveling optical bass wave across crystal rods
-  float shockFront = (1.0 - clamp(beatKick, 0.0, 1.0)) * 1.10;
-  float fluteShock = exp(-pow((distFromCenter - shockFront) * 3.6, 2.0)) * smoothstep(0.08, 0.34, beatKick);
-  float cascade = 0.5 + 0.5 * sin(ribU * 9.5 - u_time * 1.15 - grooveFlow * 0.55 + u_seed * 2.0);
-  float flutePulse = ribEnergy * 0.64 + cascade * (0.12 + subThump * 0.14) + fluteShock * 0.32;
-
-  // Aspect-preserving cover zoom + strong cylindrical optical lens horizontal stretching (true anamorphic fluted bokeh!)
+  // 2. Authentic Thick-Glass Cylindrical Lens Refraction (stair-steps backlit color & ribbons across pillars!)
   vec2 coverScale = aspect >= 1.0 ? vec2(1.0, 1.0 / aspect) : vec2(aspect, 1.0);
-  float coverZoom = 0.90 - beatKick * 0.018 - subThump * 0.010;
-  float refractScale = 0.044 + subThump * 0.018 + specAtRib * 0.030 + beatKick * 0.018 + fluteShock * 0.012;
-  float verticalWave = (specAtRib - 0.12) * (0.022 + beatKick * 0.016) * cos(ribU * 6.28318 + grooveFlow * 0.35);
-  float chroma = (0.010 + u_mid * 0.008 + beatKick * 0.014 + snareSnap * 0.010 + fluteShock * 0.008) * (0.55 + ribFresnel * 1.35);
+  float coverZoom = 0.86 - beatKick * 0.012 - subThump * 0.008;
+  float refractScale = 0.042 + subThump * 0.010 + specAtRib * 0.016 + fluteShock * 0.010;
+  // Subtle per-pillar refractive elevation offset so curved light ribbons visibly stair-step like real thick glass!
+  float stairY = (fract(sin(ribId * 12.9898) * 43758.5453) - 0.5) * 0.022
+               + (specAtRib - 0.10) * (0.014 + beatKick * 0.009) * cos(ribU * 6.28318 + grooveFlow * 0.25);
+  float colSampleX = mix(uv.x, ribU, 0.64) + cylOffset * refractScale;
+  float colSampleY = uv.y + stairY - cylOffset * 0.012;
 
-  // Sample the 3-layer luminous stage independently per R/G/B channel through the curved cylindrical crystal lens!
-  vec2 qR = uv + vec2(cylSlope * (refractScale + chroma), verticalWave - cylSlope * 0.003);
-  vec2 qG = uv + vec2(cylSlope *  refractScale,          verticalWave);
-  vec2 qB = uv + vec2(cylSlope * (refractScale - chroma), verticalWave + cylSlope * 0.003);
+  vec3 backlit = sampleFrostedBackdrop(
+    vec2(colSampleX, colSampleY),
+    coverScale,
+    coverZoom,
+    mOff,
+    pri,
+    sec,
+    acc,
+    t,
+    grooveFlow,
+    sectionLift,
+    beatKick
+  );
 
-  vec3 cR = evalBehindFlutes(qR, coverScale, coverZoom, mOff, pri, sec, acc, t, grooveFlow, sectionLift, beatKick);
-  vec3 cG = evalBehindFlutes(qG, coverScale, coverZoom, mOff, pri, sec, acc, t, grooveFlow, sectionLift, beatKick);
-  vec3 cB = evalBehindFlutes(qB, coverScale, coverZoom, mOff, pri, sec, acc, t, grooveFlow, sectionLift, beatKick);
-  vec3 col = vec3(cR.r, cG.g, cB.b) * (0.78 + sectionLift * 0.14 + beatKick * 0.04);
+  // Smoked-crystal Beer-Lambert thickness attenuation: clear luminous backlit core, deep jewel-dark glass edges!
+  float glassThickness = mix(0.18, 1.0, pow(clamp(abs(ribLocal), 0.0, 1.0), 2.2));
+  vec3 smokedTrans = mix(vec3(1.02, 1.02, 1.04), vec3(0.44, 0.48, 0.58), glassThickness * 0.72);
+  vec3 col = backlit * smokedTrans * (0.94 + sectionLift * 0.12 + beatKick * 0.03);
 
-  // Architectural skylight & top zenith gallery wash pouring down the crystal cylinders
-  float skyShift = mOff.x * 0.24 + sin(t * 0.32 + grooveFlow * 0.20) * 0.16 + beatKick * 0.03;
-  vec2 beamRot = rot2(-0.52) * (p - vec2(skyShift, 0.12));
-  float skylight = exp(-beamRot.x * beamRot.x * (2.6 - sectionLift * 0.35)) * smoothstep(-0.62, 0.68, uv.y);
-  float skylightSharp = exp(-beamRot.x * beamRot.x * 11.5) * smoothstep(-0.35, 0.72, uv.y);
-  float zenithWash = exp(-pow((1.0 - uv.y) * 4.0, 2.0)) * (0.08 + sectionLift * 0.06);
-  col += mix(vec3(0.96, 0.96, 1.0), acc, 0.30) * zenithWash * (0.55 + 0.45 * (1.0 - abs(ribLocal)));
+  // 3. Diagonal Sweeping Gallery Skylight (strictly illuminates crystal speculars, NEVER creates flat grey fog!)
+  float skyShift = mOff.x * 0.22 + sin(t * 0.26 + grooveFlow * 0.16) * 0.20;
+  vec2 beamRot = rot2(-0.46) * (p - vec2(skyShift, 0.14));
+  float skylightBroad = exp(-beamRot.x * beamRot.x * (2.6 - sectionLift * 0.30)) * smoothstep(-0.62, 0.68, uv.y);
+  float skylightCore = exp(-beamRot.x * beamRot.x * 11.0) * smoothstep(-0.35, 0.72, uv.y);
 
-  // High-contrast smoked-sapphire cylindrical bevel speculars (sharp dark glass, ZERO milky gray haze!)
-  vec3 keyDir = normalize(vec3(mOff.x * 1.35 + 0.56 + sin(t * 0.42 + grooveFlow * 0.24) * 0.12, 0.45, 0.68));
-  vec3 fillDir = normalize(vec3(-0.74, -0.20, 0.64));
-  float keySpec = pow(max(dot(ribN, keyDir), 0.0), 34.0);
-  float fillSpec = pow(max(dot(ribN, fillDir), 0.0), 26.0);
-  float cleftShadow = pow(abs(ribLocal), 5.2);
-  // Subtle architectural glass-panel bay seam every 6 flutes for true Ginza gallery scale
-  float isBayEdge = (mod(ribId, 6.0) < 0.5) ? smoothstep(0.68, 0.98, -ribLocal) : 0.0;
-  vec3 flutePrism = 0.52 + 0.48 * cos(vec3(0.0, 2.094, 4.188) + ribLocal * 2.8 + ribU * 4.5 - u_time * 0.38 - grooveFlow * 0.22);
+  // 4. Wet Smoked-Crystal Optical Speculars & Internal Total-Reflection Glass Wall Gleams (ZERO opaque metal haze!)
+  vec3 keyDir = normalize(vec3(mOff.x * 1.15 + 0.58 + sin(t * 0.34 + grooveFlow * 0.18) * 0.10, 0.42, 0.68));
+  vec3 fillDir = normalize(vec3(-0.74, -0.18, 0.65));
+  // Razor-crisp wet-glass shoulder specular hairline (replaces opaque matte metal shading!)
+  float ridgeSpec = pow(max(dot(ribN, keyDir), 0.0), 64.0);
+  float shoulderSheen = pow(max(dot(ribN, keyDir), 0.0), 18.0) * (0.28 + skylightBroad * 0.72);
+  float fillEdgeSpec = pow(max(dot(ribN, fillDir), 0.0), 38.0);
+  // Real thick-crystal double-refraction bright sliver right inside both rounded glass edges!
+  float innerWallGleam = exp(-pow((abs(ribLocal) - 0.875) / 0.040, 2.0));
+  vec3 subtlePrism = 0.56 + 0.44 * cos(vec3(0.0, 2.094, 4.188) + ribLocal * 2.2 + ribU * 3.6 - u_time * 0.28);
 
-  // Refined Translucent Wing Luminance Swells synchronized with real-time audio spectrum
-  float colHalfH = 0.08 + clamp(specAtRib * 0.24 + sectionLift * 0.10 + beatKick * 0.09 + fluteShock * 0.06, 0.0, 0.38);
-  float colBody = exp(-pow(max(0.0, abs(uv.y - 0.48) - colHalfH * 0.45) / max(colHalfH * 0.75, 0.05), 2.0));
-  float rodCore = pow(1.0 - abs(ribLocal), 2.6);
-  float wingBoost = mix(0.22, 0.80, smoothstep(0.22, 0.72, distFromCenter));
-  vec3 organTint = mix(mix(sec, acc, clamp(specAtRib * 0.85 + 0.2, 0.0, 1.0)), flutePrism, 0.24 + snareSnap * 0.14);
-  col += organTint * colBody * rodCore * wingBoost * (0.045 + sectionLift * 0.09 + specAtRib * 0.18 + beatKick * 0.12 + fluteShock * 0.14);
+  // Backlit-tinted organ swells breathing smoothly up the outer wing glass pillars
+  float wingBoost = mix(0.14, 0.86, smoothstep(0.24, 0.76, distFromCenter));
+  float colHalfH = 0.10 + clamp(specAtRib * 0.24 + sectionLift * 0.10 + beatKick * 0.08 + fluteShock * 0.06, 0.0, 0.38);
+  float colBody = exp(-pow(max(0.0, abs(uv.y - 0.49) - colHalfH * 0.42) / max(colHalfH * 0.78, 0.06), 2.0));
+  float rodCore = pow(max(1.0 - abs(ribLocal), 0.0001), 1.8);
+  vec3 organTint = mix(backlit * 1.55 + sec * 0.28, mix(acc, warmChampagne, 0.42), 0.40);
+  col += organTint * colBody * rodCore * wingBoost * (0.045 + sectionLift * 0.08 + specAtRib * 0.16 + beatKick * 0.10 + fluteShock * 0.12);
 
-  // Razor vertical crystal specular hairlines & jewel-sharp Fresnel prism edges
-  vec3 ridgeLight = mix(acc, vec3(1.22, 1.18, 1.12), 0.56);
-  col += ridgeLight * keySpec * (0.14 + skylight * (0.28 + sectionLift * 0.14) + skylightSharp * 0.24 + flutePulse * 0.18 + airShimmer * 0.15 + snareSnap * 0.14);
-  col += mix(sec, vec3(0.68, 0.92, 1.0), 0.48) * fillSpec * (0.05 + specAtRib * 0.10 + beatKick * 0.07);
-  col += flutePrism * ribFresnel * (0.06 + sectionLift * 0.08 + specAtRib * 0.12 + beatKick * 0.12 + fluteShock * 0.14) * (0.48 + skylight * 0.52);
-  col += mix(sec, acc, 0.52) * skylight * (0.06 + sectionLift * 0.07 + beatKick * 0.06);
+  // Compose crisp translucent crystal glints — tinted by backlit color so glass feels genuinely translucent!
+  vec3 glintTint = mix(backlit * 1.35 + vec3(0.28), warmChampagne, 0.56);
+  col += glintTint * shoulderSheen * (0.045 + sectionLift * 0.03);
+  col += mix(warmChampagne, vec3(1.24, 1.20, 1.16), 0.55) * ridgeSpec * (0.12 + skylightBroad * 0.26 + skylightCore * 0.28 + flutePulse * 0.14 + airShimmer * 0.14 + snareSnap * 0.10);
+  col += mix(sec, vec3(0.72, 0.92, 1.06), 0.48) * fillEdgeSpec * (0.04 + specAtRib * 0.08 + beatKick * 0.05);
+  col += mix(glintTint, subtlePrism, 0.34) * innerWallGleam * (0.075 + skylightBroad * 0.07 + specAtRib * 0.07 + fluteShock * 0.08);
+  col += mix(acc, subtlePrism, 0.42) * ribFresnel * (0.05 + sectionLift * 0.06 + fluteShock * 0.07) * (0.45 + skylightBroad * 0.55);
 
-  // Deep smoked-obsidian glass clefts + architectural bay mullions + floor grounding!
-  col *= mix(1.0, 0.24, cleftShadow * 0.88);
-  col *= mix(1.0, 0.44, isBayEdge * 0.78);
-  col *= mix(0.52, 1.0, smoothstep(0.0, 0.18, uv.y));
+  // 5. Delicate Acid-Etched Micro-Frost Texture (subtle physical sandblasted crystal tactility)
+  float frostMicro = (hash12(floor(gl_FragCoord.xy * 0.75) + vec2(ribId * 7.3, 0.0)) - 0.5);
+  col += col * frostMicro * 0.036;
 
-  // Seamless velvet center reading pocket so giant Optical Poetry 4.0 lyrics float with razor contrast
-  float centerScrim = exp(-pow((uv.x - 0.5) * 1.52, 2.0)) * exp(-pow((uv.y - 0.52) * 1.45, 2.0));
-  col *= mix(1.0, 0.52, centerScrim * 0.78);
+  // 6. Deep Smoked-Obsidian Seam Trough + Serene Center Reading Sanctuary!
+  float centerScrim = exp(-pow((uv.x - 0.5) * 1.44, 2.0)) * exp(-pow((uv.y - 0.51) * 1.38, 2.0));
+  float seamShadow = smoothstep(0.84, 1.0, abs(ribLocal));
+  float seamDepth = mix(0.72, 0.42, centerScrim * 0.72);
+  col *= 1.0 - seamShadow * seamDepth;
+
+  // Architectural darkroom ceiling & floor grounding
+  col *= mix(0.46, 1.0, smoothstep(0.0, 0.20, uv.y));
+  col *= mix(0.68, 1.0, smoothstep(1.0, 0.80, uv.y));
+
+  // Seamless velvet center darkroom pocket so active & dimmed lyrics read effortlessly
+  col *= mix(1.0, 0.56, centerScrim * 0.76);
 
   col += evalRipples(uv, aspect);
   outColor = vec4(finishSceneOutput(col, p, uv, aspect), 1.0);

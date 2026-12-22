@@ -1119,7 +1119,8 @@ export function App() {
                   <div style={{ minWidth: 0 }}>
                     <div className="monolith-track-title">{currentTrack.title}</div>
                     <div className="monolith-track-artist">
-                      {currentTrack.artist} · {displayedMood.en} · {displayedMood.zh}
+                      {currentTrack.artist}
+                      {currentTrack.album ? ` · ${currentTrack.album}` : ""}
                     </div>
                   </div>
                 </div>

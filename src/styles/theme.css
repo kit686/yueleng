@@ -6400,8 +6400,8 @@ textarea {
 
 .vinyl-3d-stage-zone {
   position: relative;
-  width: min(460px, 56vh);
-  height: min(420px, 52vh);
+  width: min(410px, 50vh);
+  height: min(370px, 46vh);
   border-radius: 50%;
   cursor: pointer;
   display: flex;
