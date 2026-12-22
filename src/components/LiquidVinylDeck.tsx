@@ -530,13 +530,32 @@ export function LiquidVinylDeck({
   return (
     <div
       ref={wrapRef}
-      className={`vinyl-deck-wrap ${isPressingIn ? "vinyl-pressing-enter" : ""}`}
+      className={`vinyl-deck-wrap ${coverUrl ? "has-lp-sleeve" : ""} ${isPressingIn ? "vinyl-pressing-enter" : ""}`}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerLeave={handlePointerLeave}
       title="点击或拖拽唱片沟槽可任意调进度 · 点击中心圆标播放/暂停"
     >
+      {/* Tactile 12-inch Gatefold LP Album Sleeve peeking behind the smoked-glass platter */}
+      {track && coverUrl && (
+        <button
+          type="button"
+          className="vinyl-lp-sleeve"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenStudio?.();
+          }}
+          title={`${track.title} · 点击更换封面或匹配歌词`}
+        >
+          <img src={coverUrl} alt={track.title} draggable={false} />
+          <span className="vinyl-lp-spine" aria-hidden="true" />
+          <span className="vinyl-lp-ringwear" aria-hidden="true" />
+          <span className="vinyl-lp-sheen" aria-hidden="true" />
+        </button>
+      )}
+
       <canvas ref={canvasRef} className="vinyl-deck-canvas" />
 
       {/* Precision Industrial-Design SVG Brushed-Titanium Tonearm + Cast Platter Shadow */}

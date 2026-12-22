@@ -6083,3 +6083,315 @@ textarea {
     inset 0 1px 0 rgba(255, 255, 255, 0.15),
     0 24px 58px rgba(0, 0, 0, 0.56);
 }
+
+/* ============================================================================
+ * 乐棱 6.0 · 99-Point Flagship Materiality: Physical LP Sleeve + Museum Frames
+ * ============================================================================ */
+
+.vinyl-deck-wrap.has-lp-sleeve {
+  margin-left: clamp(22px, 3vw, 44px);
+}
+
+.vinyl-deck-canvas {
+  position: relative;
+  z-index: 2;
+}
+
+.vinyl-lp-sleeve {
+  position: absolute;
+  left: -18%;
+  top: 12%;
+  width: 74%;
+  height: 74%;
+  padding: 0;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #0d0f15;
+  overflow: hidden;
+  cursor: pointer;
+  z-index: 1;
+  transform: rotate(-2.2deg) translateZ(-12px);
+  transform-origin: center right;
+  box-shadow:
+    -14px 26px 56px rgba(0, 0, 0, 0.72),
+    0 0 36px rgba(var(--secondary-rgb), 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  transition: transform 0.45s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.4s ease;
+}
+
+.vinyl-lp-sleeve:hover {
+  transform: rotate(-3.4deg) translateX(-10px) translateZ(-8px);
+  box-shadow:
+    -20px 30px 64px rgba(0, 0, 0, 0.78),
+    0 0 46px rgba(var(--accent-rgb), 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.30);
+}
+
+.vinyl-lp-sleeve img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* Tactile cardstock spine crease along left edge of the physical 12-inch LP jacket */
+.vinyl-lp-spine {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 16px;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.22) 0px,
+    rgba(0, 0, 0, 0.46) 4px,
+    rgba(255, 255, 255, 0.14) 7px,
+    rgba(0, 0, 0, 0.18) 10px,
+    transparent 16px
+  );
+  pointer-events: none;
+}
+
+/* Subtle tactile LP ring-wear imprint + right-edge shadow cast by the emerging vinyl disc */
+.vinyl-lp-ringwear {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 52% 50%, transparent 40%, rgba(255, 255, 255, 0.045) 47%, transparent 51%),
+    linear-gradient(90deg, transparent 58%, rgba(0, 0, 0, 0.56) 100%);
+  pointer-events: none;
+}
+
+/* Gallery track-light satin paper sheen */
+.vinyl-lp-sheen {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    132deg,
+    rgba(255, 252, 245, 0.18) 0%,
+    rgba(255, 255, 255, 0.04) 28%,
+    transparent 54%,
+    rgba(0, 0, 0, 0.22) 100%
+  );
+  pointer-events: none;
+}
+
+/* Feather-soft optical darkroom scrim behind idle empty-state hero over bright 3D crystal */
+.empty-gallery.empty-over-crystal {
+  position: relative;
+  padding: 40px 56px;
+}
+
+.empty-gallery.empty-over-crystal::before {
+  content: "";
+  position: absolute;
+  inset: -28px -56px;
+  border-radius: 50%;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(7, 9, 15, 0.58) 0%,
+    rgba(7, 9, 15, 0.26) 52%,
+    rgba(7, 9, 15, 0) 76%
+  );
+  pointer-events: none;
+  z-index: -1;
+}
+
+/* ==================== Museum-Framed Optical Cover Showcases ==================== */
+
+.monolith-poster-cover {
+  width: min(296px, 38vh);
+  height: min(296px, 38vh);
+  border-radius: 22px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow:
+    0 38px 86px rgba(0, 0, 0, 0.72),
+    0 12px 30px rgba(0, 0, 0, 0.48),
+    0 0 64px rgba(var(--secondary-rgb), 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.34);
+  transition: transform 0.45s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.4s ease;
+}
+
+.monolith-poster-cover::after,
+.prism-jewel-cover::after,
+.nebula-cover-medallion::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    134deg,
+    rgba(255, 255, 255, 0.22) 0%,
+    rgba(255, 255, 255, 0.04) 24%,
+    transparent 48%,
+    rgba(0, 0, 0, 0.24) 100%
+  );
+  pointer-events: none;
+}
+
+.monolith-poster-cover:hover {
+  transform: translateY(-4px) scale(1.032);
+  box-shadow:
+    0 46px 96px rgba(0, 0, 0, 0.78),
+    0 0 76px rgba(var(--accent-rgb), 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.42);
+}
+
+.prism-jewel-cover {
+  width: 96px;
+  height: 96px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  box-shadow:
+    0 22px 48px rgba(0, 0, 0, 0.60),
+    0 0 32px rgba(var(--secondary-rgb), 0.30),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.nebula-cover-medallion {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  border-radius: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow:
+    0 26px 60px rgba(0, 0, 0, 0.64),
+    0 0 44px rgba(var(--secondary-rgb), 0.38),
+    inset 0 1px 0 rgba(255, 255, 255, 0.30);
+  transition: transform 0.42s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.36s ease;
+}
+
+.nebula-cover-medallion:hover {
+  transform: translateY(-3px) scale(1.05);
+}
+
+.lyrics-mini-cover,
+.monolith-mini-cover {
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow:
+    0 8px 22px rgba(0, 0, 0, 0.48),
+    0 0 18px rgba(var(--secondary-rgb), 0.26),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.28s ease;
+}
+
+.lyrics-mini-cover:hover,
+.monolith-mini-cover:hover {
+  transform: scale(1.07);
+  box-shadow:
+    0 12px 26px rgba(0, 0, 0, 0.56),
+    0 0 24px rgba(var(--accent-rgb), 0.34);
+}
+
+/* ==================== Choreographed Space Morph & Tactile Controls ==================== */
+
+@keyframes spaceStageMorphIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.988);
+    filter: blur(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0);
+  }
+}
+
+.space-stage-enter {
+  animation: spaceStageMorphIn 0.50s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.wave-scrubber.scrubbing {
+  cursor: grabbing;
+}
+
+.wave-scrubber.scrubbing .wave-bar.head {
+  transform: scaleY(1.14);
+}
+
+.icon-btn:active,
+.icon-pill:active,
+.space-pill:active {
+  transform: scale(0.94);
+}
+
+.play-orb:active {
+  transform: scale(0.92) !important;
+}
+
+/* ==================== Album-Art Library Track Thumbnails & Live EQ ==================== */
+
+.track-thumb {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  overflow: hidden;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow:
+    0 4px 12px rgba(0, 0, 0, 0.38),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.track-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.track-thumb.current {
+  border-color: rgba(255, 255, 255, 0.28);
+  box-shadow:
+    0 6px 16px rgba(0, 0, 0, 0.48),
+    0 0 14px rgba(var(--accent-rgb), 0.24);
+}
+
+.track-thumb-eq {
+  position: absolute;
+  inset: 0;
+  background: rgba(8, 9, 14, 0.56);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 2.5px;
+  padding-bottom: 10px;
+}
+
+.track-thumb-eq i {
+  width: 2.5px;
+  height: 5px;
+  border-radius: 99px;
+  background: #ffffff;
+  display: block;
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.65);
+}
+
+@keyframes thumbEqBounce {
+  0%, 100% {
+    transform: scaleY(0.45);
+  }
+  50% {
+    transform: scaleY(2.6);
+  }
+}
+
+.track-thumb-eq.playing i {
+  transform-origin: bottom center;
+  animation: thumbEqBounce 0.82s ease-in-out infinite;
+}
+
+.track-thumb-eq.playing i:nth-child(2) {
+  animation-delay: 0.22s;
+  animation-duration: 0.68s;
+}
+
+.track-thumb-eq.playing i:nth-child(3) {
+  animation-delay: 0.42s;
+  animation-duration: 0.92s;
+}

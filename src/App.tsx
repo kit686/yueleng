@@ -893,7 +893,7 @@ export function App() {
           </div>
         ) : visualSpace === "prism" ? (
           /* SPACE 1 · PRISM SINGULARITY: Left bespoke editorial placard / lyrics + Right open 3D Raymarched Crystal Sculpture! */
-          <div className="prism-hero-stage">
+          <div className="prism-hero-stage space-stage-enter">
             <div className="prism-hero-left">
               {showLyrics ? (
                 <div className="stage-lyrics-wrap">
@@ -943,7 +943,7 @@ export function App() {
           </div>
         ) : visualSpace === "vinyl" ? (
           /* SPACE 2 · LIQUID VINYL: Left interactive translucent optical vinyl + laser tonearm, Right placard or lyrics */
-          <div className="editorial-stage">
+          <div className="editorial-stage space-stage-enter">
             <div className="stage-left">
               <LiquidVinylDeck
                 track={currentTrack}
@@ -995,7 +995,7 @@ export function App() {
           </div>
         ) : visualSpace === "nebula" ? (
           /* SPACE 3 · ACOUSTIC NEBULA: Elevated sky-horizon float leaving full 3D soundwave terrain unobstructed below! */
-          <div className="nebula-stage">
+          <div className="nebula-stage space-stage-enter">
             {showLyrics ? (
               <div className="monolith-cinema-wrap">
                 <LyricsStage
@@ -1043,7 +1043,7 @@ export function App() {
           </div>
         ) : (
           /* SPACE 4 · KINETIC MONOLITH: Full-bleed Fluted Architectural Glass — toggles cleanly between Cinema Lyrics & Editorial Cover Poster! */
-          <div className="monolith-stage">
+          <div className="monolith-stage space-stage-enter">
             {showLyrics ? (
               <>
                 <div key={`mono-head-${currentTrack.id}`} className="monolith-header-ribbon stage-track-enter">
@@ -1145,6 +1145,7 @@ export function App() {
           playlists={playlists}
           palettes={palettes}
           currentTrackId={playback.current_track_id}
+          isPlaying={playback.is_playing}
           watchedFolders={watchedFolders}
           batchEnriching={batchEnriching}
           onClose={() => setActiveDrawer("none")}

@@ -68,6 +68,8 @@ export function GlassControls({
   onEnterHalo,
 }: GlassControlsProps) {
   const [hoverInfo, setHoverInfo] = useState<{ pct: number; ms: number; barIdx: number } | null>(null);
+  const [isScrubbing, setIsScrubbing] = useState(false);
+  const scrubDraggingRef = useRef(false);
   const volDraggingRef = useRef(false);
 
   const effectiveDuration = durationMs || track?.duration_ms || 0;
@@ -117,22 +119,47 @@ export function GlassControls({
     return bars;
   }, [track?.waveform_peaks, track?.id, track?.title, track?.acoustic?.energy, track?.acoustic?.percussiveness]);
 
-  const handleScrub = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (effectiveDuration <= 0) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const r = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    onSeek(r * effectiveDuration);
-  };
-
-  const handleScrubHover = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (effectiveDuration <= 0) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const r = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    setHoverInfo({
+  const computeScrubInfo = (clientX: number, rect: DOMRect) => {
+    const r = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(rect.width, 1)));
+    return {
+      ratio: r,
       pct: r * 100,
       ms: r * effectiveDuration,
       barIdx: Math.round(r * (BAR_COUNT - 1)),
-    });
+    };
+  };
+
+  const handleScrubPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (effectiveDuration <= 0) return;
+    scrubDraggingRef.current = true;
+    setIsScrubbing(true);
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    const info = computeScrubInfo(e.clientX, e.currentTarget.getBoundingClientRect());
+    setHoverInfo({ pct: info.pct, ms: info.ms, barIdx: info.barIdx });
+    onSeek(info.ms);
+  };
+
+  const handleScrubPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (effectiveDuration <= 0) return;
+    const info = computeScrubInfo(e.clientX, e.currentTarget.getBoundingClientRect());
+    setHoverInfo({ pct: info.pct, ms: info.ms, barIdx: info.barIdx });
+    if (scrubDraggingRef.current) {
+      onSeek(info.ms);
+    }
+  };
+
+  const handleScrubPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (scrubDraggingRef.current) {
+      scrubDraggingRef.current = false;
+      setIsScrubbing(false);
+      e.currentTarget.releasePointerCapture?.(e.pointerId);
+    }
+  };
+
+  const handleScrubPointerLeave = () => {
+    if (!scrubDraggingRef.current) {
+      setHoverInfo(null);
+    }
   };
 
   const handleDockMove = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -164,11 +191,13 @@ export function GlassControls({
         <div className="scrubber-row">
           <span className="time-mono">{formatDuration(positionMs)}</span>
           <div
-            className="wave-scrubber"
-            onClick={handleScrub}
-            onMouseMove={handleScrubHover}
-            onMouseLeave={() => setHoverInfo(null)}
-            title="点击或悬停真实声波雕塑轨道跳转进度"
+            className={`wave-scrubber ${isScrubbing ? "scrubbing" : ""}`}
+            onPointerDown={handleScrubPointerDown}
+            onPointerMove={handleScrubPointerMove}
+            onPointerUp={handleScrubPointerUp}
+            onPointerCancel={handleScrubPointerUp}
+            onPointerLeave={handleScrubPointerLeave}
+            title="点击或拖拽声波轨道跳转进度"
           >
             {hoverInfo && (
               <div className="scrubber-tooltip" style={{ left: `${hoverInfo.pct}%` }}>

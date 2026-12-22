@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
+  Disc3,
   FolderPlus,
   Heart,
   ListMusic,
@@ -13,13 +14,18 @@ import {
   X,
 } from "lucide-react";
 import { formatDuration, paletteForMood } from "../lib/palettes";
+import { api } from "../lib/tauri-bridge";
 import type { MoodId, MoodPalette, Playlist, Track } from "../types/lume";
+
+// Session-wide lightweight thumbnail cache so reopening the Library drawer renders album art instantaneously
+const coverThumbCache = new Map<string, string | null>();
 
 interface LibraryDrawerProps {
   tracks: Track[];
   playlists: Playlist[];
   palettes: MoodPalette[];
   currentTrackId: string | null;
+  isPlaying: boolean;
   watchedFolders: string[];
   batchEnriching: boolean;
   onClose: () => void;
@@ -43,6 +49,7 @@ export function LibraryDrawer({
   playlists,
   palettes,
   currentTrackId,
+  isPlaying,
   watchedFolders,
   batchEnriching,
   onClose,
@@ -66,6 +73,7 @@ export function LibraryDrawer({
   const [showNewPlaylist, setShowNewPlaylist] = useState(false);
   const [editingMoodTrackId, setEditingMoodTrackId] = useState<string | null>(null);
   const [playlistMenuTrackId, setPlaylistMenuTrackId] = useState<string | null>(null);
+  const [thumbTick, setThumbTick] = useState(0);
 
   const visibleTracks = useMemo(() => {
     let base = tracks;
@@ -89,6 +97,39 @@ export function LibraryDrawer({
   }, [tracks, playlists, activeTab, search]);
 
   const activePlaylist = playlists.find((p) => p.id === activeTab) ?? null;
+
+  // Lazily hydrate crisp album cover thumbnails for visible library rows (batched gently so UI stays 60fps)
+  useEffect(() => {
+    let cancelled = false;
+    const pending = visibleTracks
+      .filter((t) => t.has_cover && !coverThumbCache.has(`${t.id}:${t.updated_at}`))
+      .slice(0, 36);
+    if (pending.length === 0) return;
+
+    (async () => {
+      for (const track of pending) {
+        if (cancelled) return;
+        const key = `${track.id}:${track.updated_at}`;
+        try {
+          const data = await api.getTrackCoverData(track.id);
+          if (cancelled) return;
+          coverThumbCache.set(key, data);
+          // Keep cache bounded so huge libraries stay memory-light
+          if (coverThumbCache.size > 160) {
+            const firstKey = coverThumbCache.keys().next().value;
+            if (firstKey !== undefined) coverThumbCache.delete(firstKey);
+          }
+          setThumbTick((n) => n + 1);
+        } catch {
+          coverThumbCache.set(key, null);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [visibleTracks]);
 
   const handleCreatePlaylist = () => {
     const trimmed = newPlaylistName.trim();
@@ -239,6 +280,9 @@ export function LibraryDrawer({
                 const mood = paletteForMood(moodId);
                 const isCur = track.id === currentTrackId;
                 const queueIds = visibleTracks.map((t) => t.id);
+                const thumbKey = `${track.id}:${track.updated_at}`;
+                const thumbUrl = track.has_cover ? (coverThumbCache.get(thumbKey) ?? null) : null;
+                void thumbTick;
 
                 return (
                   <div key={track.id} className="track-row-block">
@@ -246,11 +290,26 @@ export function LibraryDrawer({
                       className={`track-row clean-row ${isCur ? "current" : ""}`}
                       onClick={() => onPlayTrack(track.id, queueIds)}
                     >
-                      <span
-                        className="track-row-dot"
-                        style={{ background: mood.secondary_hex }}
+                      <div
+                        className={`track-thumb ${isCur ? "current" : ""}`}
+                        style={{
+                          background: `linear-gradient(135deg, ${mood.primary_hex}, ${mood.secondary_hex})`,
+                        }}
                         title={mood.label_zh}
-                      />
+                      >
+                        {thumbUrl ? (
+                          <img src={thumbUrl} alt={track.title} loading="lazy" draggable={false} />
+                        ) : (
+                          <Disc3 size={15} strokeWidth={1.6} style={{ opacity: 0.56 }} />
+                        )}
+                        {isCur && (
+                          <span className={`track-thumb-eq ${isPlaying ? "playing" : ""}`} aria-hidden="true">
+                            <i />
+                            <i />
+                            <i />
+                          </span>
+                        )}
+                      </div>
                       <div className="track-row-meta">
                         <div className="track-row-title">{track.title}</div>
                         <div className="track-row-sub">{track.artist}</div>
