@@ -14,6 +14,7 @@ import android.view.Gravity
 import android.view.RoundedCorner
 import android.view.View
 import android.view.WindowManager
+import androidx.core.content.ContextCompat
 
 /**
  * 100% Touch-Through Full-Screen Android System Overlay Service (`TYPE_APPLICATION_OVERLAY`).
@@ -52,7 +53,12 @@ class EdgeHaloOverlayService : Service() {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
         }
-        registerReceiver(screenReceiver, filter)
+        ContextCompat.registerReceiver(
+            this,
+            screenReceiver,
+            filter,
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

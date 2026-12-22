@@ -110,6 +110,12 @@ impl SafeAudioEngine {
                     healthy_out.store(false, Ordering::Relaxed);
 
                     let host = cpal::default_host();
+                    #[cfg(target_os = "android")]
+                    let device = {
+                        let _ = target_name;
+                        host.default_output_device()
+                    };
+                    #[cfg(not(target_os = "android"))]
                     let device = if let Some(name) = target_name {
                         host.output_devices()
                             .ok()
@@ -127,22 +133,41 @@ impl SafeAudioEngine {
                     };
 
                     let dev_label = device.name().unwrap_or_else(|_| "默认音频输出".to_string());
-                    let default_cfg = match device.default_output_config() {
-                        Ok(c) => c,
-                        Err(e) => {
-                            let msg = format!("无法读取音频设备配置 ({}): {}", dev_label, e);
-                            tracing::error!("{}", msg);
-                            *err_out.lock() = Some(msg);
-                            return;
-                        }
+
+                    // On Android (Oboe), open standard 48kHz stereo F32/I16 directly first to avoid
+                    // cpal's 52-call JNI AudioTrack.getMinBufferSize() probe and guard with catch_unwind.
+                    #[cfg(target_os = "android")]
+                    let (sample_rate, channels, sample_format, config) = {
+                        let sr = 48_000u32;
+                        let ch = 2usize;
+                        let cfg = cpal::StreamConfig {
+                            channels: ch as u16,
+                            sample_rate: cpal::SampleRate(sr),
+                            buffer_size: cpal::BufferSize::Default,
+                        };
+                        (sr, ch, SampleFormat::F32, cfg)
                     };
 
-                    let sample_rate = default_cfg.sample_rate().0;
-                    let channels = default_cfg.channels() as usize;
-                    let sample_format = default_cfg.sample_format();
+                    #[cfg(not(target_os = "android"))]
+                    let (sample_rate, channels, sample_format, config) = {
+                        let default_cfg = match device.default_output_config() {
+                            Ok(c) => c,
+                            Err(e) => {
+                                let msg = format!("无法读取音频设备配置 ({}): {}", dev_label, e);
+                                tracing::error!("{}", msg);
+                                *err_out.lock() = Some(msg);
+                                return;
+                            }
+                        };
+                        let sr = default_cfg.sample_rate().0;
+                        let ch = default_cfg.channels() as usize;
+                        let fmt = default_cfg.sample_format();
+                        let cfg: cpal::StreamConfig = default_cfg.into();
+                        (sr, ch, fmt, cfg)
+                    };
+
                     sr_out.store(sample_rate, Ordering::Relaxed);
                     analyzer_out.lock().set_sample_rate(sample_rate);
-                    let config: cpal::StreamConfig = default_cfg.into();
 
                     tracing::info!(
                         "Opening audio stream: device='{}', sr={}Hz, ch={}, fmt={:?}",
@@ -152,68 +177,99 @@ impl SafeAudioEngine {
                         sample_format
                     );
 
-                    let stream_res = match sample_format {
-                        SampleFormat::F32 => build_typed_stream::<f32>(
-                            &device,
-                            &config,
-                            channels,
-                            sample_rate,
-                            ring_out.clone(),
-                            playing_out.clone(),
-                            vol_out.clone(),
-                            pos_out.clone(),
-                            eof_out.clone(),
-                            fin_out.clone(),
-                            analyzer_out.clone(),
-                            healthy_out.clone(),
-                            err_out.clone(),
-                        ),
-                        SampleFormat::I16 => build_typed_stream::<i16>(
-                            &device,
-                            &config,
-                            channels,
-                            sample_rate,
-                            ring_out.clone(),
-                            playing_out.clone(),
-                            vol_out.clone(),
-                            pos_out.clone(),
-                            eof_out.clone(),
-                            fin_out.clone(),
-                            analyzer_out.clone(),
-                            healthy_out.clone(),
-                            err_out.clone(),
-                        ),
-                        SampleFormat::U16 => build_typed_stream::<u16>(
-                            &device,
-                            &config,
-                            channels,
-                            sample_rate,
-                            ring_out.clone(),
-                            playing_out.clone(),
-                            vol_out.clone(),
-                            pos_out.clone(),
-                            eof_out.clone(),
-                            fin_out.clone(),
-                            analyzer_out.clone(),
-                            healthy_out.clone(),
-                            err_out.clone(),
-                        ),
-                        SampleFormat::I32 => build_typed_stream::<i32>(
-                            &device,
-                            &config,
-                            channels,
-                            sample_rate,
-                            ring_out.clone(),
-                            playing_out.clone(),
-                            vol_out.clone(),
-                            pos_out.clone(),
-                            eof_out.clone(),
-                            fin_out.clone(),
-                            analyzer_out.clone(),
-                            healthy_out.clone(),
-                            err_out.clone(),
-                        ),
-                        other => Err(format!("不支持的音频采样格式: {:?}", other)),
+                    let build_attempt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let res = match sample_format {
+                            SampleFormat::F32 => build_typed_stream::<f32>(
+                                &device,
+                                &config,
+                                channels,
+                                sample_rate,
+                                ring_out.clone(),
+                                playing_out.clone(),
+                                vol_out.clone(),
+                                pos_out.clone(),
+                                eof_out.clone(),
+                                fin_out.clone(),
+                                analyzer_out.clone(),
+                                healthy_out.clone(),
+                                err_out.clone(),
+                            ),
+                            SampleFormat::I16 => build_typed_stream::<i16>(
+                                &device,
+                                &config,
+                                channels,
+                                sample_rate,
+                                ring_out.clone(),
+                                playing_out.clone(),
+                                vol_out.clone(),
+                                pos_out.clone(),
+                                eof_out.clone(),
+                                fin_out.clone(),
+                                analyzer_out.clone(),
+                                healthy_out.clone(),
+                                err_out.clone(),
+                            ),
+                            SampleFormat::U16 => build_typed_stream::<u16>(
+                                &device,
+                                &config,
+                                channels,
+                                sample_rate,
+                                ring_out.clone(),
+                                playing_out.clone(),
+                                vol_out.clone(),
+                                pos_out.clone(),
+                                eof_out.clone(),
+                                fin_out.clone(),
+                                analyzer_out.clone(),
+                                healthy_out.clone(),
+                                err_out.clone(),
+                            ),
+                            SampleFormat::I32 => build_typed_stream::<i32>(
+                                &device,
+                                &config,
+                                channels,
+                                sample_rate,
+                                ring_out.clone(),
+                                playing_out.clone(),
+                                vol_out.clone(),
+                                pos_out.clone(),
+                                eof_out.clone(),
+                                fin_out.clone(),
+                                analyzer_out.clone(),
+                                healthy_out.clone(),
+                                err_out.clone(),
+                            ),
+                            other => Err(format!("不支持的音频采样格式: {:?}", other)),
+                        };
+
+                        // Android fallback: if F32 stream fails on older hardware, retry with I16 @ 48kHz
+                        #[cfg(target_os = "android")]
+                        let res = if res.is_err() && sample_format == SampleFormat::F32 {
+                            build_typed_stream::<i16>(
+                                &device,
+                                &config,
+                                channels,
+                                sample_rate,
+                                ring_out.clone(),
+                                playing_out.clone(),
+                                vol_out.clone(),
+                                pos_out.clone(),
+                                eof_out.clone(),
+                                fin_out.clone(),
+                                analyzer_out.clone(),
+                                healthy_out.clone(),
+                                err_out.clone(),
+                            )
+                        } else {
+                            res
+                        };
+
+                        res
+                    }));
+
+                    let stream_res = match build_attempt {
+                        Ok(r) => r,
+                        Err(_) => Err("初始化音频输出流时发生系统异常".to_string()),
                     };
 
                     match stream_res {
@@ -238,7 +294,10 @@ impl SafeAudioEngine {
                     }
                 };
 
-                // Initial open on default device
+                // On Desktop, open the default output stream immediately.
+                // On Android, defer opening Oboe until playback begins so cold startup is instant
+                // and never blocks or races Android AudioManager / JNI during Activity launch.
+                #[cfg(not(target_os = "android"))]
                 rebuild_stream(None);
                 let _ = ready_tx.send(());
 
@@ -250,12 +309,16 @@ impl SafeAudioEngine {
                             if next_pref.is_some() {
                                 preferred_device = next_pref;
                             }
-                            let default_changed = preferred_device.is_none()
-                                && cpal::default_host()
-                                    .default_output_device()
-                                    .and_then(|d| d.name().ok())
-                                    .map(|n| n != *dev_name_out.lock())
-                                    .unwrap_or(false);
+                            let default_changed = if cfg!(target_os = "android") {
+                                false
+                            } else {
+                                preferred_device.is_none()
+                                    && cpal::default_host()
+                                        .default_output_device()
+                                        .and_then(|d| d.name().ok())
+                                        .map(|n| n != *dev_name_out.lock())
+                                        .unwrap_or(false)
+                            };
 
                             if force_switch || !healthy_out.load(Ordering::Relaxed) || default_changed {
                                 rebuild_stream(preferred_device.as_deref());
@@ -494,24 +557,35 @@ impl SafeAudioEngine {
     }
 
     pub fn list_output_devices(&self) -> Vec<AudioDeviceInfo> {
-        let host = cpal::default_host();
-        let default_name = host
-            .default_output_device()
-            .and_then(|d| d.name().ok())
-            .unwrap_or_default();
-        let active_name = self.active_device_name.lock().clone();
+        #[cfg(target_os = "android")]
+        {
+            return vec![AudioDeviceInfo {
+                name: "系统音频输出".to_string(),
+                is_default: true,
+                active: true,
+            }];
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let host = cpal::default_host();
+            let default_name = host
+                .default_output_device()
+                .and_then(|d| d.name().ok())
+                .unwrap_or_default();
+            let active_name = self.active_device_name.lock().clone();
 
-        host.output_devices()
-            .map(|devs| {
-                devs.filter_map(|d| d.name().ok())
-                    .map(|name| AudioDeviceInfo {
-                        is_default: name == default_name,
-                        active: name == active_name,
-                        name,
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
+            host.output_devices()
+                .map(|devs| {
+                    devs.filter_map(|d| d.name().ok())
+                        .map(|name| AudioDeviceInfo {
+                            is_default: name == default_name,
+                            active: name == active_name,
+                            name,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        }
     }
 
     pub fn set_output_device(&self, device_name: Option<String>) {

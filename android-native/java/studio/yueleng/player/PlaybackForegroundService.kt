@@ -62,9 +62,18 @@ class PlaybackForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_PREV -> YuelengNativeBridge.safeMediaAction(4)
-            ACTION_TOGGLE -> YuelengNativeBridge.safeMediaAction(0)
-            ACTION_NEXT -> YuelengNativeBridge.safeMediaAction(3)
+            ACTION_PREV -> {
+                updateSessionAndNotification()
+                YuelengNativeBridge.safeMediaAction(4)
+            }
+            ACTION_TOGGLE -> {
+                updateSessionAndNotification()
+                YuelengNativeBridge.safeMediaAction(0)
+            }
+            ACTION_NEXT -> {
+                updateSessionAndNotification()
+                YuelengNativeBridge.safeMediaAction(3)
+            }
             else -> {
                 currentTitle = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: currentTitle
                 currentArtist = intent?.getStringExtra(EXTRA_ARTIST)?.takeIf { it.isNotBlank() } ?: currentArtist
