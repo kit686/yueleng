@@ -13,7 +13,7 @@ import {
 import type { AudioTelemetry } from "../types/lume";
 
 // Bump whenever GL pipeline changes so HMR cleanly recovers from any lost/stale WebGL2 canvas
-const ENGINE_REV = 10;
+const ENGINE_REV = 11;
 
 export interface PrismCanvasHandle {
   triggerRipple: (clientX: number, clientY: number) => void;
@@ -44,6 +44,7 @@ interface CompiledSpaceProgram {
     bloom: WebGLUniformLocation | null;
     beat: WebGLUniformLocation | null;
     rhythm: WebGLUniformLocation | null;
+    director: WebGLUniformLocation | null;
     seed: WebGLUniformLocation | null;
     mouse: WebGLUniformLocation | null;
     centerMix: WebGLUniformLocation | null;
@@ -52,6 +53,8 @@ interface CompiledSpaceProgram {
     spectrum: WebGLUniformLocation | null;
     ripples: WebGLUniformLocation | null;
     coverTex: WebGLUniformLocation | null;
+    prevCoverTex: WebGLUniformLocation | null;
+    coverMix: WebGLUniformLocation | null;
     historyTex: WebGLUniformLocation | null;
     hasCover: WebGLUniformLocation | null;
   };
@@ -120,6 +123,7 @@ function buildSpaceProgram(
       bloom: gl.getUniformLocation(program, "u_bloom"),
       beat: gl.getUniformLocation(program, "u_beat"),
       rhythm: gl.getUniformLocation(program, "u_rhythm"),
+      director: gl.getUniformLocation(program, "u_director"),
       seed: gl.getUniformLocation(program, "u_seed"),
       mouse: gl.getUniformLocation(program, "u_mouse"),
       centerMix: gl.getUniformLocation(program, "u_centerMix"),
@@ -128,6 +132,8 @@ function buildSpaceProgram(
       spectrum: gl.getUniformLocation(program, "u_spectrum"),
       ripples: gl.getUniformLocation(program, "u_ripples"),
       coverTex: gl.getUniformLocation(program, "u_coverTex"),
+      prevCoverTex: gl.getUniformLocation(program, "u_prevCoverTex"),
+      coverMix: gl.getUniformLocation(program, "u_coverMix"),
       historyTex: gl.getUniformLocation(program, "u_historyTex"),
       hasCover: gl.getUniformLocation(program, "u_hasCover"),
     },
@@ -200,6 +206,9 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
 
     const glRef = useRef<WebGL2RenderingContext | null>(null);
     const coverTexRef = useRef<WebGLTexture | null>(null);
+    const prevCoverTexRef = useRef<WebGLTexture | null>(null);
+    const coverMixRef = useRef(1.0);
+    const coverLoadSeqRef = useRef(0);
     const hasCoverTargetRef = useRef(0);
     const coverUrlRef = useRef<string | null>(coverUrl);
 
@@ -231,21 +240,35 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
       transitionRef.current = 0.88;
     }, [space, seed]);
 
-    // Upload current track's full-resolution album cover image to WebGL2 TEXTURE0 with hardware mipmaps
+    // Upload current track's full-resolution album cover with dual-texture GPU liquid crossfade!
     const uploadCoverToGl = useRef<((url: string | null) => void) | null>(null);
     uploadCoverToGl.current = (url: string | null) => {
       const gl = glRef.current;
-      const tex = coverTexRef.current;
-      if (!url || !gl || !tex || gl.isContextLost()) {
+      const activeTex = coverTexRef.current;
+      const spareTex = prevCoverTexRef.current;
+      const loadSeq = ++coverLoadSeqRef.current;
+      if (!url || !gl || !activeTex || !spareTex || gl.isContextLost()) {
         hasCoverTargetRef.current = 0;
+        coverMixRef.current = 1.0;
         return;
       }
       const img = new Image();
       img.crossOrigin = "anonymous";
       img.onload = () => {
-        if (glRef.current !== gl || coverTexRef.current !== tex || gl.isContextLost()) return;
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, tex);
+        if (
+          loadSeq !== coverLoadSeqRef.current ||
+          glRef.current !== gl ||
+          !coverTexRef.current ||
+          !prevCoverTexRef.current ||
+          gl.isContextLost()
+        ) {
+          return;
+        }
+        const hadExistingCover = hasCoverTargetRef.current > 0.5;
+        // Upload into spare texture slot first so the old cover remains intact for zero-copy crossfade
+        const targetTex = hadExistingCover ? prevCoverTexRef.current : coverTexRef.current;
+        gl.activeTexture(gl.TEXTURE4);
+        gl.bindTexture(gl.TEXTURE_2D, targetTex);
         gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
@@ -255,10 +278,23 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+
+        if (hadExistingCover) {
+          // Ping-pong swap: new cover becomes active (TEXTURE0), previous cover stays on TEXTURE4
+          const oldActive = coverTexRef.current;
+          coverTexRef.current = targetTex;
+          prevCoverTexRef.current = oldActive;
+          coverMixRef.current = 0.0;
+        } else {
+          coverMixRef.current = 1.0;
+        }
         hasCoverTargetRef.current = 1;
       };
       img.onerror = () => {
-        if (glRef.current === gl) hasCoverTargetRef.current = 0;
+        if (loadSeq === coverLoadSeqRef.current && glRef.current === gl) {
+          hasCoverTargetRef.current = 0;
+          coverMixRef.current = 1.0;
+        }
       };
       img.src = url;
     };
@@ -288,6 +324,7 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
         e.preventDefault();
         glRef.current = null;
         coverTexRef.current = null;
+        prevCoverTexRef.current = null;
       };
       const onContextRestored = () => {
         setGlRevision((r) => r + 1);
@@ -377,28 +414,36 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
         gl.STATIC_DRAW,
       );
 
-      // TEXTURE0: Album cover fallback 1x1 with explicit LINEAR filtering (never incomplete mipmap!)
-      const coverTex = gl.createTexture();
-      coverTexRef.current = coverTex;
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, coverTex);
-      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-      gl.texImage2D(
-        gl.TEXTURE_2D,
-        0,
-        gl.RGBA,
-        1,
-        1,
-        0,
-        gl.RGBA,
-        gl.UNSIGNED_BYTE,
-        new Uint8Array([22, 26, 42, 255]),
-      );
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      // TEXTURE0 & TEXTURE4: Dual album cover textures for zero-copy GPU liquid crossfade on track change
+      const createFallbackCoverTex = (unit: number) => {
+        const tex = gl.createTexture();
+        gl.activeTexture(unit);
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.texImage2D(
+          gl.TEXTURE_2D,
+          0,
+          gl.RGBA,
+          1,
+          1,
+          0,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          new Uint8Array([22, 26, 42, 255]),
+        );
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        return tex;
+      };
+      const coverTexA = createFallbackCoverTex(gl.TEXTURE0);
+      const coverTexB = createFallbackCoverTex(gl.TEXTURE4);
+      coverTexRef.current = coverTexA;
+      prevCoverTexRef.current = coverTexB;
+      coverMixRef.current = 1.0;
+      hasCoverTargetRef.current = 0;
 
       // TEXTURE1: 64x64 Audio Spectrum Waterfall History Texture (R8)
       const HIST_W = 64;
@@ -473,6 +518,13 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
       let snareSnap = 0;
       let subThump = 0;
       let rhythmPhase = 0;
+      // Multi-timescale Emotional Section Director (Verse twilight -> Chorus cinema aperture)
+      let shortEnergy = 0.16;
+      let longEnergy = 0.22;
+      let sectionLift = 0.12;
+      let airShimmer = 0.08;
+      let grooveFlow = 0;
+      let warmthSmooth = 0.55;
       let centerMixSmooth = emptyRef.current || zenRef.current ? 1.0 : 0.0;
       let hasCoverSmooth = 0;
 
@@ -593,6 +645,31 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
         // Audio-accelerated kinetic rhythm phase (glides smoothly forward on every beat)
         rhythmPhase += dt * (tel.is_playing ? 0.36 + subThump * 1.05 + elasticKick * 2.0 : 0.14);
 
+        // Multi-timescale Musical Mood-Arc Director (cinematic lighting transition between verses & choruses)
+        const instEnergy = subRaw * 0.36 + midRaw * 0.42 + highRaw * 0.22;
+        if (tel.is_playing) {
+          shortEnergy += (instEnergy - shortEnergy) * Math.min(1, dt * 2.2);
+          longEnergy += (instEnergy - longEnergy) * Math.min(1, dt * 0.15);
+          const relLift = Math.max(0, (shortEnergy - longEnergy * 0.92) / Math.max(longEnergy, 0.12));
+          const liftTarget = Math.min(1.0, Math.max(0.08, relLift * 0.72 + tel.chorus_bloom * 0.68 + shortEnergy * 0.25));
+          sectionLift += (liftTarget - sectionLift) * Math.min(1, dt * (liftTarget > sectionLift ? 1.35 : 0.62));
+
+          const airTarget = Math.min(1.0, highRaw * 1.45 + tel.treble * 0.45);
+          airShimmer += (airTarget - airShimmer) * Math.min(1, dt * (airTarget > airShimmer ? 5.2 : 2.6));
+
+          const warmTarget = Math.min(
+            1.0,
+            Math.max(0.15, (subRaw + midRaw * 0.62) / Math.max(subRaw + midRaw + highRaw * 1.25, 0.08)),
+          );
+          warmthSmooth += (warmTarget - warmthSmooth) * Math.min(1, dt * 1.8);
+          grooveFlow += dt * (0.28 + sectionLift * 0.45 + subThump * 0.32);
+        } else {
+          sectionLift += (0.12 - sectionLift) * Math.min(1, dt * 1.2);
+          airShimmer += (0.06 - airShimmer) * Math.min(1, dt * 1.8);
+          grooveFlow += dt * 0.12;
+        }
+        coverMixRef.current = Math.min(1.0, coverMixRef.current + dt * 1.15);
+
         // Dynamically boosted reactive bands (preserves calm idle when paused)
         const dynBass = tel.is_playing ? Math.min(1.0, Math.max(tel.bass * 1.25, subThump)) : tel.bass;
         const dynMid = tel.is_playing ? Math.min(1.0, Math.max(tel.mid * 1.22, midRaw * 1.15)) : tel.mid;
@@ -660,6 +737,7 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
         gl.uniform1f(L.bloom, tel.chorus_bloom);
         gl.uniform1f(L.beat, elasticKick);
         gl.uniform4f(L.rhythm, elasticKick, snareSnap, subThump, rhythmPhase);
+        gl.uniform4f(L.director, sectionLift, airShimmer, grooveFlow, warmthSmooth);
         gl.uniform1f(L.seed, seedRef.current);
         gl.uniform2f(L.mouse, mouseSmoothRef.current.x, mouseSmoothRef.current.y);
         gl.uniform1f(L.centerMix, centerMixSmooth);
@@ -669,8 +747,13 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
         gl.uniform4fv(L.ripples, rippleArr);
 
         gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, coverTex);
+        gl.bindTexture(gl.TEXTURE_2D, coverTexRef.current);
         gl.uniform1i(L.coverTex, 0);
+
+        gl.activeTexture(gl.TEXTURE4);
+        gl.bindTexture(gl.TEXTURE_2D, prevCoverTexRef.current);
+        gl.uniform1i(L.prevCoverTex, 4);
+        gl.uniform1f(L.coverMix, coverMixRef.current);
 
         gl.activeTexture(gl.TEXTURE1);
         gl.bindTexture(gl.TEXTURE_2D, historyTex);
@@ -733,12 +816,12 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
         gl.uniform1f(compLocs.beat, elasticKick);
         const bloomStr =
           activeSpace === "prism"
-            ? 0.56 + tel.chorus_bloom * 0.14 + elasticKick * 0.12
+            ? 0.54 + sectionLift * 0.18 + elasticKick * 0.11
             : activeSpace === "nebula"
-              ? 0.58 + tel.chorus_bloom * 0.15 + elasticKick * 0.18
+              ? 0.56 + sectionLift * 0.18 + elasticKick * 0.16
               : activeSpace === "monolith"
-                ? 0.45 + tel.chorus_bloom * 0.12 + elasticKick * 0.11
-                : 0.44 + tel.chorus_bloom * 0.12 + elasticKick * 0.16;
+                ? 0.44 + sectionLift * 0.16 + elasticKick * 0.10
+                : 0.42 + sectionLift * 0.15 + elasticKick * 0.13;
         gl.uniform1f(compLocs.bloomStrength, bloomStr);
         gl.uniform1f(compLocs.transition, transitionRef.current);
         gl.drawArrays(gl.TRIANGLES, 0, 6);
@@ -761,7 +844,7 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
           gl.useProgram(null);
           gl.bindVertexArray(null);
           gl.bindBuffer(gl.ARRAY_BUFFER, null);
-          for (let u = 0; u < 4; u++) {
+          for (let u = 0; u < 5; u++) {
             gl.activeTexture(gl.TEXTURE0 + u);
             gl.bindTexture(gl.TEXTURE_2D, null);
           }
@@ -774,13 +857,15 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
           destroyFbo(gl, sceneFbo);
           destroyFbo(gl, qFboA);
           destroyFbo(gl, qFboB);
-          if (coverTex) gl.deleteTexture(coverTex);
+          if (coverTexA) gl.deleteTexture(coverTexA);
+          if (coverTexB) gl.deleteTexture(coverTexB);
           if (historyTex) gl.deleteTexture(historyTex);
           if (buf) gl.deleteBuffer(buf);
           if (vao) gl.deleteVertexArray(vao);
         }
         glRef.current = null;
         coverTexRef.current = null;
+        prevCoverTexRef.current = null;
       };
     }, [
       telemetryRef,
