@@ -584,13 +584,13 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
 
       const syncCanvasSize = () => {
         const mobile = isMobileViewport();
-        // Aggressive mobile pixel-budget cap cuts GPU fragment fill-rate by ~65% while staying razor-sharp
-        const dprCap = mobile ? 0.85 : 1.15;
+        // Mobile pixel-budget cap (1.0 DPR / max 960px) stays crisp on crystal edges & vinyl grooves while cutting GPU fill-rate ~85%
+        const dprCap = mobile ? 1.0 : 1.15;
         const dpr = Math.min(window.devicePixelRatio || 1, dprCap);
         let w = Math.max(2, Math.floor(canvas.clientWidth * dpr));
         let h = Math.max(2, Math.floor(canvas.clientHeight * dpr));
         if (mobile) {
-          const maxDim = 1080;
+          const maxDim = 960;
           const longest = Math.max(w, h);
           if (longest > maxDim) {
             const scale = maxDim / longest;

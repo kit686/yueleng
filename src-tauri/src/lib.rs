@@ -1645,14 +1645,6 @@ pub fn run() {
 
                                 sync_halo_window_visibility(&app_loop, &st_loop, should_show, &cfg);
 
-                                // Keep click-through edge halo cleanly above Windows taskbar even after
-                                // the user clicks the taskbar or Start button (fixes intermittent taskbar clipping)
-                                if should_show && !fullscreen_suppressed {
-                                    if let Some(h) = halo_hwnd {
-                                        win_platform::reassert_halo_topmost(h);
-                                    }
-                                }
-
                                 let reason = if cfg.enabled && !has_perm {
                                     Some("需授予「悬浮窗权限」以在后台显示系统边缘光圈".to_string())
                                 } else {

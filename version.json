@@ -1,0 +1,7 @@
+{
+  "version": "1.1.0",
+  "release_url": "https://github.com/kit686/yueleng/releases/tag/v1.1.0",
+  "windows_installer": "Yueleng-v1.1.0-windows-x64-setup.exe",
+  "android_apk": "Yueleng-v1.1.0-android-arm64.apk",
+  "notes": "1. 四空间美术重构：棱镜奇点天文暗室色散晶体、液态黑胶高精度黑曜石唱机、长虹诗幕建筑光廊（声学星海 v4.0 完整保留）\n2. 安卓后台光圈重构为 TextureView + EGL14 触控穿透架构，彻底消除屏幕无法操控问题；双端光圈强度支持 5%–100% 真实感知曲线\n3. 手机端三层对称播放底栏、居中大播放键、滑动浏览远端歌词清晰可读、陀螺仪空间操控、摄像头扫码/拍照识码互传与流式校验零丢曲\n4. 新增国内免梯子更新检测、歌词「唱到哪句点哪句」秒级校准、HUD 轻触显隐、换曲浮窗关闭键、Windows 任务栏避让与双端流畅度优化"
+}

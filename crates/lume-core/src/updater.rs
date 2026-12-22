@@ -64,9 +64,9 @@ fn build_asset_urls(version: &str, platform: &str, custom_name: Option<&str>) ->
     let file_name = if let Some(name) = custom_name {
         name.to_string()
     } else if platform == "android" {
-        format!("Yueleng_{}_android_arm64_signed.apk", clean_v)
+        format!("Yueleng-v{}-android-arm64.apk", clean_v)
     } else {
-        format!("Yueleng_{}_windows_x64_setup.exe", clean_v)
+        format!("Yueleng-v{}-windows-x64-setup.exe", clean_v)
     };
     let direct = format!(
         "https://github.com/{}/releases/download/v{}/{}",

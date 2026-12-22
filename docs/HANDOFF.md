@@ -1,7 +1,7 @@
 # 乐棱（Yueleng）项目交接文档
 
 > 最后更新：2026-12-22  
-> 当前最新稳定基线：`main` 分支（`v1.0.1` Windows + Android 双端发布版，GitHub Releases 分发：`https://github.com/kit686/yueleng/releases`；历史早期基线标签 `v3.1-stable` 位于 `6b448c0`）  
+> 当前最新稳定基线：`main` 分支（`v1.1.0` Windows + Android 双端大更新发布版，GitHub Releases 分发：`https://github.com/kit686/yueleng/releases`；历史早期基线标签 `v3.1-stable` 位于 `6b448c0`）  
 > 工作目录：`c:\Users\35902\Desktop\agent项目\音乐播放器`
 
 ---
@@ -43,33 +43,32 @@
 ### 前端核心 (`src/`)
 | 模块 | 路径 | 说明 |
 | --- | --- | --- |
-| WebGL2 渲染引擎 | `src/components/PrismCanvasEngine.tsx` | `ENGINE_REV = 15`。3-Pass `RGBA8` 选择性泛光 + 水平变形电影炫光（Anamorphic Bloom）+ 64×64 `R8` 频谱瀑布历史纹理 + 双封面乒乓纹理 GPU 液态渐变（`TEXTURE0` / `TEXTURE4` / `u_coverMix`）+ 多频段频谱通量弹簧节拍引擎（`u_rhythm`）+ 情绪段落导演（`u_director`）+ 黑胶物理转动惯性（`u_playState`）+ 移动端竖屏自动居中构图 + 独立 VAO/上下文恢复防黑屏 |
+| WebGL2 渲染引擎 | `src/components/PrismCanvasEngine.tsx` | `ENGINE_REV = 16`。桌面端 3-Pass `RGBA8` 选择性泛光 + 水平变形电影炫光，移动端单 Pass ACES 直出 + 1.0 DPR（≤960px）性能预算；64×64 `R8` 频谱瀑布历史纹理 + 双封面乒乓纹理 GPU 液态渐变 + 无锁音频 `beat_kick`/`snare_snap` 双频段节拍引擎 + 移动端陀螺仪倾斜交互 + 独立 VAO/上下文恢复防黑屏 |
 | 四个光学空间 Shader | `src/shaders/prismSpaces.ts` | 见下方「四空间当前定型状态」（竖屏构图严格隔离在 `aspect < 0.92`，桌面端数学零改动） |
-| 歌词舞台 | `src/components/LyricsStage.tsx` | Optical Poetry 4.0：44% 黄金视口居中弹簧滚动、60fps 零 React 重渲染逐词/逐字顺序流光扫过（`tokenizeLyricLine` + 单变量 `--line-sweep-num` 纯 CSS `calc()`，支持多行依次扫光不串行）、焦点光斑、竖直光针、间奏三光点、双语 LRC |
-| 粒子层 | `src/components/NebulaParticles.tsx` | 光学散景 3D 景深光斑粒子 |
-| 极简主控 UI | `src/App.tsx`、`src/components/GlassControls.tsx`、`src/components/BrandIcons.tsx` | 黑曜石磨砂顶栏与底栏、实心雪花白播放键、72 柱支持完整指针捕获拖拽的真实音频波形进度条、空间切换 `.space-stage-enter` 动效、纯享模式四空间统一居中歌词逻辑、歌词开关 `localStorage` 持久化（`yueleng_show_lyrics`） |
-| 三大极简抽屉 | `src/components/LibraryDrawer.tsx`、`src/components/LanSyncDrawer.tsx`、`src/components/SettingsDrawer.tsx` | 曲库（36×36 真实封面懒加载缩略图 + 播放态 3 柱均衡器）、局域网扫码互传（AirDrop 风格）、光圈与外观（iOS/macOS 分组列表） |
-| 词封面工坊与切歌岛 | `src/components/MetadataStudioModal.tsx`、`src/components/LiquidTrackToast.tsx` | 多源搜索封面/歌词、人声自动对齐、写入标签；灵动岛级切歌浮窗 |
-| 后台边缘光圈 | `halo.html`、`src/halo-main.tsx`、`src/components/HaloOverlayApp.tsx`、`src/shaders/edgeHalo.ts` | 透明穿透顶层窗口，已升级暗室控光色板 + 双追光彗星 + 编织丝绸焦散，支持 `极光 / 棱镜 / 细丝` 三形态、全屏避让、防录屏、省电降帧 |
+| 歌词舞台 | `src/components/LyricsStage.tsx` | Optical Poetry 4.0：44% 黄金视口居中弹簧滚动、60fps 零 React 重渲染逐词/逐字顺序流光扫过、滚动浏览时自动解除远端歌词淡化与模糊（`.user-browsing`）、无歌词极简轻语胶囊、支持 HUD 轻触显隐 |
+| 粒子层 | `src/components/NebulaParticles.tsx` | 光学散景 3D 景深光斑粒子（移动端与省电态自适应降粒子数） |
+| 极简主控 UI | `src/App.tsx`、`src/components/GlassControls.tsx`、`src/components/BrandIcons.tsx` | 桌面端黑曜石磨砂顶栏与底栏；移动端三层对称底栏（46 柱波形轨 + 居中 50px 实心播放键 + 三功能胶囊）；轻触显隐 HUD（词/封面与退出纯享自动隐藏）；国内免梯子更新胶囊与弹窗 |
+| 三大极简抽屉 | `src/components/LibraryDrawer.tsx`、`src/components/LanSyncDrawer.tsx`、`src/components/SettingsDrawer.tsx` | 曲库、局域网扫码互传（内置摄像头实时 `jsQR` 扫码 + 拍照识码 + 流式进度与校验防丢曲）、光圈与外观（5%–100% 感知曲线强度、Windows 任务栏避让、国内更新检测） |
+| 词封面工坊与切歌岛 | `src/components/MetadataStudioModal.tsx`、`src/components/LiquidTrackToast.tsx` | 多源搜索封面/歌词、严格置信度人声对齐 +「唱到哪句点哪句」一键校准、写入标签；舞台切歌提示带右上角即时关闭按钮 |
+| 后台边缘光圈 | `halo.html`、`src/halo-main.tsx`、`src/components/HaloOverlayApp.tsx`、`src/shaders/edgeHalo.ts` | 透明穿透顶层窗口，5%–100% 非线性感知曝光曲线，支持 `极光 / 棱镜 / 细丝` 三形态、Windows 任务栏避让与置顶自愈、全屏避让、防录屏、省电降帧 |
 | 样式表 | `src/styles/theme.css` | 统一字体分工（`--font-lyrics` 衬线仅用于歌词，`--font-display`/`--font-sans` + `tabular-nums` 用于全部 UI）；含 `.vinyl-3d-stage-zone`、`.zen-lyrics-cinema` 与博物馆封面框样式 |
 
 > **遗留未使用文件**（尚未清理，待用户确认后可统一删除）：`src/components/LiquidVinylDeck.tsx`（空间 2 已全面切换为纯 WebGL2 3D 黑胶）、`src/components/FluidBackdrop.tsx`、`src/shaders/fluidStage.ts`、`src/components/ArtworkFrame.tsx`。
 
 ### 四空间当前定型状态（`src/shaders/prismSpaces.ts`）
-1. **`1` 棱镜奇点（`PRISM_SINGULARITY_FRAG` v7.0）** — **用户实测已明确认可（「这种挺不错的」），勿随意削弱张力**
-   - 全屏流体真实封面暗室 + 左上入射光柱经多切面蓝宝石双界面折射水晶色散出 5 条流体光谱丝带 + 双解析 3D 铂金玻璃轨道环（带瑞士星盘刻度）+ 3 颗卫星切面宝石 + 内部焦散与底部折射地平线。
-2. **`2` 液态黑胶（`LIQUID_VINYL_FRAG` v7.1）** — **用户选定方案 A 并已完成构图校准（待用户用真实曲目二次复验）**
-   - 纯 WebGL2 解析 3D 43° 倾角黑曜石克拉尼（Cymatics）唱盘悬浮于黑曜石水镜湖上方 + 真实水晶倒角厚度侧壁与频闪刻度 + 蓝宝石曲率圆顶旋转高清封面碟心 + 76 道细密纹路与温润蝶形各向异性高光 + 紧贴盘面的双 3D 丝绸声环 + **左上方斜落至左前外缘音轨的激光唱针**（彻底避开右侧歌词）。
-   - 双栏模式按窗口宽高比自适应缩放与定位（`uv.x ∈ [0.045, 0.44]`），左侧完整不切边、右侧不撞歌词；纯享/空态自动居中放大；左侧 DOM 为透明 `.vinyl-3d-stage-zone`（点击播放暂停 + 涟漪，左右拖拽激光落针定位）。
-3. **`3` 声学星海（`ACOUSTIC_NEBULA_FRAG` v4.0）** — **用户明确评价「顶级」，最高保护红线**
+1. **`1` 棱镜奇点（`PRISM_SINGULARITY_FRAG` v8.0）**
+   - 独立天文光学暗室美学：深空星图与精密星盘标尺背景（彻底摆脱流体封面雷同感）+ 左上入射白光激光经黑曜石蓝宝石多切面双界面折射水晶色散出七彩光谱束 + 双金银陀螺轨道环与浮动卫星微晶 + 底部光学平台微光地平线 + 陀螺仪倾斜交互。
+2. **`2` 液态黑胶（`LIQUID_VINYL_FRAG` v8.0）**
+   - 独立极简工业美学黑胶唱机台：拉丝阳极氧化深灰金属台面 + 高精度微沟槽黑曜石唱片 + 蝶形各向异性高光与细微光谱衍射 + 机械精雕唱臂轴座与金属唱臂/唱头 + 碟心旋转高清专辑封面；移动端竖屏采用近圆大盘面构图，支持陀螺仪与触摸控制。
+3. **`3` 声学星海（`ACOUSTIC_NEBULA_FRAG` v4.0）** — **最高保护红线，100% 原样保留**
    - 全屏无缝油画丝绸流体封面背景（无割裂黑底）+ 9 层半透明编织丝绸声浪海 + 3 条实时谐波丝带与交点珍珠焦散。
-4. **`4` 长虹诗幕（`KINETIC_MONOLITH_FRAG` v8.1）** — **用户选定方向 A 刚完成重做（待用户用真实曲目首次实测）**
-   - 14～18 根宽幅厚重烟熏磨砂建筑长虹玻璃柱 + 9 点竖向椭圆各向异性磨砂光学柔散（彻底消除 36 条密集斑马纹/锯齿噪点）+ 背光丝绸极光阶梯折射 + 湿水晶柱面内壁双折射高光 + 细腻酸蚀磨砂微颗粒 + 中央静谧暗房歌词阅读区；已移除顶栏胶囊里多余的英文情绪标签。
+4. **`4` 长虹诗幕（`KINETIC_MONOLITH_FRAG` v9.0）**
+   - 独立建筑光影美术馆（James Turrell / 安藤忠雄光廊风格）：宽幅厚重建筑长虹玻璃幕墙 + 顶部天窗体积光 + 竖向节拍呼吸光柱 + 暗室通透歌词视域，移动端 2-tap 低开销着色优化。
 
 ### 后端与原生核心 (`crates/lume-core` & `src-tauri` & `android-native`)
-- `crates/lume-core/src/`：`dsp.rs`（含 v2.0 Mid/Side 二阶 Biquad ±25s 粗精两级声学歌词自动对齐）、`metadata.rs`、`online_meta.rs`、`library.rs`（Windows 持久化路径 `C:\Users\35902\AppData\Local\Yueleng\library.json`；Android 使用 `app_local_data_dir()/Yueleng`）、`models.rs`、`palettes.rs`、`lan_sync.rs`（默认端口 `18920`，支持手机端 `pull_from_lan_peer`）。
-- `src-tauri/src/`：`audio_engine.rs`（Windows WASAPI + Android Oboe 延迟启动与 `catch_unwind` 防护）、`win_platform.rs`、`smtc.rs`、`android_bridge.rs`（零 JSON 82-float JNI 遥测推送 + 权限/通知桥接）、`lib.rs`。
-- `android-native/`：Git 追踪的 Android 原生 Kotlin 与配置镜像（因 `src-tauri/gen/` 已在 `.gitignore` 中忽略，修改 Android 原生代码时需同步更新 `src-tauri/gen/android/app/src/main/...` 与 `android-native/`）。
+- `crates/lume-core/src/`：`dsp.rs`（严格置信度阈值 + 分段一致性校验的声学歌词对齐，低置信度拒绝乱改；9/9 单测通过）、`updater.rs`（国内免梯子并发多源更新检测：jsDelivr / Fastly / ghfast.top 镜像 + GitHub API，读取仓库根目录 `version.json`）、`lan_sync.rs`（默认端口 `18920`，流式拉取 + 并发信号量 + `Content-Length` 完整性校验 + 失败自动重试 + `lan-sync-progress` 实时进度事件，彻底消除互传丢曲）、`metadata.rs`、`online_meta.rs`、`library.rs`、`models.rs`、`palettes.rs`。
+- `src-tauri/src/`：`audio_engine.rs`（无锁 `AtomicUsize` 环形 PCM 采样池 + 瞬态 `beat_kick`/`snare_snap` 节拍检测，Android 30Hz 节流推送）、`win_platform.rs`（支持 `avoid_taskbar` 工作区贴合与 `reassert_halo_topmost` 置顶自愈）、`smtc.rs`、`android_bridge.rs`（零 JSON 84-float JNI 遥测推送 + 相机/悬浮窗权限与系统浏览器拉起）、`lib.rs`。
+- `android-native/`：Git 追踪的 Android 原生 Kotlin 与配置镜像（含 `TextureView` + `EGL14` OpenGL ES 3.0 零触控遮挡边缘光圈服务 `EdgeHaloOverlayService.kt`、Android 12+ `maximumObscuringOpacityForTouch` 安全透明度限幅、5%–100% 感知曲线渲染器 `EdgeHaloGLRenderer.kt`、`CAMERA` 权限与外部链接桥接）。修改 Android 原生代码时需同步镜像到 `src-tauri/gen/android/app/src/main/...` 与 `android-native/`。
 
 ---
 
@@ -136,7 +135,12 @@ pnpm tauri android build --apk --target aarch64
 
 ## 6. 当前进度与发布状态
 
-- **v1.0.1 双端修复版（最新 Release）**：
+- **v1.1.0 双端全面体验重塑版（最新 Release）**：
+  - **四空间美术大改**：保留「声学星海 v4.0」油画丝绸流体封面，彻底重构「棱镜奇点 v8.0」（天文暗室激光色散观测仪）、「液态黑胶 v8.0」（精密黑曜石唱机与机械唱臂，手机端近圆大盘）与「长虹诗幕 v9.0」（建筑天窗光廊），彻底消除空间雷同感；手机端新增陀螺仪控制背景、棱镜与黑胶倾角。
+  - **安卓系统光圈与双端强度曲线修复**：安卓悬浮窗重构为 `TextureView` + `EGL14` + 系统安全透明度限幅，彻底解决开启后台光圈后全屏无法点击的问题；双端光圈强度支持 `5%–100%` 真实非线性感知衰减，低档细腻柔和不刺眼；Windows 端新增「避让底部任务栏」与置顶自愈。
+  - **移动端布局、歌词、扫码互传与无梯子更新**：重构手机端三层对称播放底栏（居中大播放键、底部防歌词漏出）；滚动浏览歌词自动清晰显示远端行；「词/封面」与「退出纯享」改为轻触显隐；搜不到歌词时改用单行轻语胶囊；换曲浮窗右上角新增关闭按钮；歌词新增「唱到哪句点哪句」秒级精准对齐并收紧自动对齐误判门槛；手机互传新增摄像头实时扫码 + 拍照识码 + 流式校验零丢曲；新增国内免梯子更新检测与一键高速镜像下载。
+  - **安卓节拍精准度与全局性能优化**：音频线程改用无锁环形采样池与瞬态 Kick/Snare 节拍检测，移动端渲染改用单 Pass ACES + 1.0 DPR 预算 + 轻量玻璃模糊，显著提升流畅度。
+- **v1.0.1 双端修复版**：
   - 修复歌词「声学自动对齐进度」点击无效问题（升级 Mid/Side 立体声二阶 Butterworth Biquad 人声分离 + `±25s` 粗精两级加权 Pearson 互相关对齐，修正 LRC 标签回写偏移符号，补充立体声回归单测）。
   - 修复多行歌词（两行及以上）蓝光在上下两行同时右移问题（保留 Optical Poetry 4.0 全部视觉基因，改为单变量 `--line-sweep-num` + 纯 CSS `calc()` 逐词/逐字按阅读顺序流光扫过）。
   - 修复 Android 端启动即闪退问题（为 `cpal` 启用 `oboe-shared-stdcxx` 正确链接 `libc++_shared.so`、开启 `aarch64-linux-android` 16KB ELF 页对齐、Android 音频流延迟初始化 + `catch_unwind` 防护、Android 14+ `RECEIVER_NOT_EXPORTED` 合规加固）。
