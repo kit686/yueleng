@@ -209,7 +209,7 @@ pub struct HaloConfig {
     pub auto_background: bool,
     /// Master enable switch for background immersive mode
     pub enabled: bool,
-    /// Visual intensity 0.15 (serene) .. 1.0 (vivid)
+    /// Visual intensity 0.05 (whisper-soft) .. 1.0 (vivid)
     pub intensity: f32,
     /// "primary" | "all" | specific monitor identifier
     pub monitor_mode: String,
@@ -229,6 +229,9 @@ pub struct HaloConfig {
     /// Perimeter halo visual style preset
     #[serde(default)]
     pub style: HaloStyle,
+    /// Optional Windows work-area framing so bottom halo hugs cleanly above the taskbar
+    #[serde(default)]
+    pub avoid_taskbar: bool,
 }
 
 impl Default for HaloConfig {
@@ -236,7 +239,7 @@ impl Default for HaloConfig {
         Self {
             auto_background: true,
             enabled: true,
-            intensity: 0.68,
+            intensity: 0.62,
             monitor_mode: "primary".to_string(),
             avoid_fullscreen: true,
             exclude_from_capture: true,
@@ -245,6 +248,7 @@ impl Default for HaloConfig {
             color_mode: ColorMode::Acoustic,
             auto_fetch_meta: true,
             style: HaloStyle::Aurora,
+            avoid_taskbar: false,
         }
     }
 }
@@ -303,6 +307,12 @@ pub struct AudioTelemetry {
     pub brightness: f32,
     /// Smooth 0..1 verse-to-chorus bloom factor
     pub chorus_bloom: f32,
+    /// Crisp Rust-detected low-frequency kick/beat impulse (0..1)
+    #[serde(default)]
+    pub beat_kick: f32,
+    /// Crisp Rust-detected mid-high snare/percussion transient (0..1)
+    #[serde(default)]
+    pub snare_snap: f32,
     /// Active dynamically evolved 3-color gallery palette
     pub active_colors: PaletteColors,
     pub mood_id: MoodId,
@@ -350,6 +360,37 @@ pub struct SyncStatus {
     pub port: u16,
     pub device_name: String,
     pub transferred_count: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LanPullProgress {
+    pub current: u32,
+    pub total: u32,
+    pub imported: u32,
+    pub skipped: u32,
+    pub failed: u32,
+    pub current_title: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LanPullResult {
+    pub total_remote: u32,
+    pub imported: u32,
+    pub skipped: u32,
+    pub failed: u32,
+    pub failed_titles: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateCheckResult {
+    pub has_update: bool,
+    pub current_version: String,
+    pub latest_version: String,
+    pub release_notes: String,
+    pub download_url: String,
+    pub mirror_download_url: String,
+    pub release_page_url: String,
+    pub source: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

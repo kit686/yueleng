@@ -5,6 +5,7 @@ pub mod metadata;
 pub mod models;
 pub mod online_meta;
 pub mod palettes;
+pub mod updater;
 
 pub use models::*;
 
@@ -319,5 +320,62 @@ mod tests {
         assert!(delayed.starts_with("[00:13.00]"), "negative offset shifts LRC later: {}", delayed);
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_acoustic_lyric_alignment_refuses_bogus_shift_on_periodic_edm() {
+        let tmp = std::env::temp_dir().join(format!("lume_edm_test_{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&tmp);
+        let sr = 22050u32;
+        let dur_secs = 36usize;
+        let total = sr as usize * dur_secs;
+
+        // Dense repeating 4-on-the-floor EDM beat + center lead synth every 4 seconds (no clean vocal shift)
+        let mut left = vec![0.0f32; total];
+        let mut right = vec![0.0f32; total];
+        for i in 0..total {
+            let t = i as f32 / sr as f32;
+            let bar = t % 4.0;
+            let kick = if (t * 2.5).fract() < 0.14 {
+                0.55 * (2.0 * PI * 75.0 * t).sin()
+            } else {
+                0.0
+            };
+            let lead = if bar < 2.2 {
+                0.28 * (2.0 * PI * 880.0 * t).sin() + 0.18 * (2.0 * PI * 1320.0 * t).sin()
+            } else {
+                0.15 * (2.0 * PI * 660.0 * t).sin()
+            };
+            let s = (kick + lead).clamp(-0.95, 0.95);
+            left[i] = s;
+            right[i] = s;
+        }
+        let wav = tmp.join("periodic_edm.wav");
+        write_stereo_test_wav(&wav, sr, &left, &right);
+
+        // Already-synced lyrics over periodic beat
+        let lyrics: Vec<LyricLine> = (0..8)
+            .map(|k| LyricLine {
+                time_ms: 4000 + k * 3500,
+                text: format!("Jumpstyle drop beat line {}", k + 1),
+                translation: None,
+            })
+            .collect();
+
+        let est = dsp::estimate_lyric_offset_detailed(&wav, &lyrics).expect("edm align");
+        assert_eq!(
+            est.offset_ms, 0,
+            "periodic EDM without a unique vocal shift must stay at 0ms instead of jumping to {}ms",
+            est.offset_ms
+        );
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_updater_semver_comparison() {
+        assert!(updater::is_newer_version("1.1.0", "1.0.1"));
+        assert!(updater::is_newer_version("v1.2.0", "1.1.9"));
+        assert!(!updater::is_newer_version("1.0.1", "1.0.1"));
+        assert!(!updater::is_newer_version("1.0.0", "1.0.1"));
     }
 }

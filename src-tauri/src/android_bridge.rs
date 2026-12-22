@@ -91,6 +91,33 @@ mod imp {
         .unwrap_or(false)
     }
 
+    pub fn request_camera_permission() -> bool {
+        with_bridge(|env, cls| {
+            env.call_static_method(cls, "requestCameraPermission", "()V", &[])?;
+            Ok(true)
+        })
+        .unwrap_or(false)
+    }
+
+    pub fn open_external_url(url: &str) -> Result<(), String> {
+        let ok = with_bridge(|env, cls| {
+            let j_url = env.new_string(url)?;
+            let res = env.call_static_method(
+                cls,
+                "openExternalUrl",
+                "(Ljava/lang/String;)Z",
+                &[JValue::Object(&j_url)],
+            )?;
+            res.z()
+        })
+        .unwrap_or(false);
+        if ok {
+            Ok(())
+        } else {
+            Err("无法调起系统浏览器打开链接".to_string())
+        }
+    }
+
     pub fn set_halo_visible(show: bool, cfg: &HaloConfig) -> bool {
         let style_idx: jint = match cfg.style {
             lume_core::HaloStyle::Aurora => 0,
@@ -150,7 +177,7 @@ mod imp {
             lume_core::HaloStyle::Razor => 2.0f32,
         };
 
-        let mut payload = [0.0f32; 82];
+        let mut payload = [0.0f32; 84];
         for (i, v) in tel.spectrum.iter().take(64).enumerate() {
             payload[i] = *v;
         }
@@ -172,9 +199,11 @@ mod imp {
         payload[79] = if tel.is_playing { 1.0 } else { 0.0 };
         payload[80] = tel.fps_target as f32;
         payload[81] = tel.energy;
+        payload[82] = tel.beat_kick;
+        payload[83] = tel.snare_snap;
 
         let _ = with_bridge(|env, cls| {
-            let jarr = env.new_float_array(82)?;
+            let jarr = env.new_float_array(84)?;
             env.set_float_array_region(&jarr, 0, &payload)?;
             env.call_static_method(cls, "onTelemetry", "([F)V", &[JValue::Object(&jarr)])?;
             Ok(())
@@ -313,6 +342,12 @@ mod imp {
     }
     pub fn request_audio_permission() -> bool {
         false
+    }
+    pub fn request_camera_permission() -> bool {
+        false
+    }
+    pub fn open_external_url(_url: &str) -> Result<(), String> {
+        Err("非 Android 环境".to_string())
     }
     pub fn set_halo_visible(_show: bool, _cfg: &HaloConfig) -> bool {
         false

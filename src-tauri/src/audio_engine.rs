@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat};
-use lume_core::dsp::RealtimeAnalyzer;
+use lume_core::dsp::PcmTap;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use symphonia::core::audio::SampleBuffer;
@@ -67,7 +67,7 @@ pub struct SafeAudioEngine {
 }
 
 impl SafeAudioEngine {
-    pub fn new(analyzer: Arc<Mutex<RealtimeAnalyzer>>) -> Self {
+    pub fn new(pcm_tap: Arc<Mutex<PcmTap>>) -> Self {
         let is_playing = Arc::new(AtomicBool::new(false));
         let volume_bits = Arc::new(AtomicU32::new(0.85f32.to_bits()));
         let position_ms = Arc::new(AtomicU64::new(0));
@@ -94,7 +94,7 @@ impl SafeAudioEngine {
             let sr_out = output_sample_rate.clone();
             let eof_out = eof_reached.clone();
             let fin_out = finished_flag.clone();
-            let analyzer_out = analyzer.clone();
+            let tap_out = pcm_tap.clone();
             let dev_name_out = active_device_name.clone();
             let healthy_out = stream_healthy.clone();
             let err_out = last_error.clone();
@@ -134,8 +134,8 @@ impl SafeAudioEngine {
 
                     let dev_label = device.name().unwrap_or_else(|_| "默认音频输出".to_string());
 
-                    // On Android (Oboe), open standard 48kHz stereo F32/I16 directly first to avoid
-                    // cpal's 52-call JNI AudioTrack.getMinBufferSize() probe and guard with catch_unwind.
+                    // On Android (Oboe), try a tight low-latency 20ms (960 frames @ 48kHz) buffer first
+                    // so visual beat reactivity stays locked to speaker output, falling back to Default if rejected.
                     #[cfg(target_os = "android")]
                     let (sample_rate, channels, sample_format, config) = {
                         let sr = 48_000u32;
@@ -143,7 +143,7 @@ impl SafeAudioEngine {
                         let cfg = cpal::StreamConfig {
                             channels: ch as u16,
                             sample_rate: cpal::SampleRate(sr),
-                            buffer_size: cpal::BufferSize::Default,
+                            buffer_size: cpal::BufferSize::Fixed(960),
                         };
                         (sr, ch, SampleFormat::F32, cfg)
                     };
@@ -167,7 +167,7 @@ impl SafeAudioEngine {
                     };
 
                     sr_out.store(sample_rate, Ordering::Relaxed);
-                    analyzer_out.lock().set_sample_rate(sample_rate);
+                    tap_out.lock().set_sample_rate(sample_rate);
 
                     tracing::info!(
                         "Opening audio stream: device='{}', sr={}Hz, ch={}, fmt={:?}",
@@ -190,7 +190,7 @@ impl SafeAudioEngine {
                                 pos_out.clone(),
                                 eof_out.clone(),
                                 fin_out.clone(),
-                                analyzer_out.clone(),
+                                tap_out.clone(),
                                 healthy_out.clone(),
                                 err_out.clone(),
                             ),
@@ -205,7 +205,7 @@ impl SafeAudioEngine {
                                 pos_out.clone(),
                                 eof_out.clone(),
                                 fin_out.clone(),
-                                analyzer_out.clone(),
+                                tap_out.clone(),
                                 healthy_out.clone(),
                                 err_out.clone(),
                             ),
@@ -220,7 +220,7 @@ impl SafeAudioEngine {
                                 pos_out.clone(),
                                 eof_out.clone(),
                                 fin_out.clone(),
-                                analyzer_out.clone(),
+                                tap_out.clone(),
                                 healthy_out.clone(),
                                 err_out.clone(),
                             ),
@@ -235,19 +235,24 @@ impl SafeAudioEngine {
                                 pos_out.clone(),
                                 eof_out.clone(),
                                 fin_out.clone(),
-                                analyzer_out.clone(),
+                                tap_out.clone(),
                                 healthy_out.clone(),
                                 err_out.clone(),
                             ),
                             other => Err(format!("不支持的音频采样格式: {:?}", other)),
                         };
 
-                        // Android fallback: if F32 stream fails on older hardware, retry with I16 @ 48kHz
+                        // Android fallback chain: F32 Fixed(960) -> F32 Default -> I16 Default
                         #[cfg(target_os = "android")]
-                        let res = if res.is_err() && sample_format == SampleFormat::F32 {
-                            build_typed_stream::<i16>(
+                        let res = if res.is_err() {
+                            let default_cfg = cpal::StreamConfig {
+                                channels: channels as u16,
+                                sample_rate: cpal::SampleRate(sample_rate),
+                                buffer_size: cpal::BufferSize::Default,
+                            };
+                            let f32_def = build_typed_stream::<f32>(
                                 &device,
-                                &config,
+                                &default_cfg,
                                 channels,
                                 sample_rate,
                                 ring_out.clone(),
@@ -256,10 +261,29 @@ impl SafeAudioEngine {
                                 pos_out.clone(),
                                 eof_out.clone(),
                                 fin_out.clone(),
-                                analyzer_out.clone(),
+                                tap_out.clone(),
                                 healthy_out.clone(),
                                 err_out.clone(),
-                            )
+                            );
+                            if f32_def.is_ok() {
+                                f32_def
+                            } else {
+                                build_typed_stream::<i16>(
+                                    &device,
+                                    &default_cfg,
+                                    channels,
+                                    sample_rate,
+                                    ring_out.clone(),
+                                    playing_out.clone(),
+                                    vol_out.clone(),
+                                    pos_out.clone(),
+                                    eof_out.clone(),
+                                    fin_out.clone(),
+                                    tap_out.clone(),
+                                    healthy_out.clone(),
+                                    err_out.clone(),
+                                )
+                            }
                         } else {
                             res
                         };
@@ -652,7 +676,7 @@ fn build_typed_stream<T>(
     pos_out: Arc<AtomicU64>,
     eof_out: Arc<AtomicBool>,
     fin_out: Arc<AtomicBool>,
-    analyzer_out: Arc<Mutex<RealtimeAnalyzer>>,
+    tap_out: Arc<Mutex<PcmTap>>,
     healthy_out: Arc<AtomicBool>,
     err_out: Arc<Mutex<Option<String>>>,
 ) -> Result<cpal::Stream, String>
@@ -677,16 +701,20 @@ where
                 let mut mono_len = 0usize;
                 let mut played_frames: u64 = 0;
 
-                // Non-blocking try_lock keeps real-time WASAPI thread stall-free
+                // Non-blocking try_lock keeps real-time WASAPI / Oboe thread stall-free
                 if let Some(mut ring) = ring_out.try_lock() {
                     for frame in data.chunks_mut(channels.max(1)) {
                         if ring.len() >= 2 {
                             let l = ring.pop_front().unwrap_or(0.0);
                             let r = ring.pop_front().unwrap_or(l);
                             let mono = (l + r) * 0.5;
-                            if mono_len < mono_buf.len() {
-                                mono_buf[mono_len] = mono;
-                                mono_len += 1;
+                            mono_buf[mono_len] = mono;
+                            mono_len += 1;
+                            if mono_len == mono_buf.len() {
+                                if let Some(mut tap) = tap_out.try_lock() {
+                                    tap.push_mono(&mono_buf[..mono_len]);
+                                }
+                                mono_len = 0;
                             }
                             if frame.len() == 1 {
                                 frame[0] = T::from_sample((mono * vol).clamp(-1.0, 1.0));
@@ -727,8 +755,9 @@ where
                 }
 
                 if mono_len > 0 {
-                    if let Some(mut an) = analyzer_out.try_lock() {
-                        an.push_mono_samples(&mono_buf[..mono_len]);
+                    // Ultra-short lock (<1µs memcpy) never collides with FFT computation
+                    if let Some(mut tap) = tap_out.try_lock() {
+                        tap.push_mono(&mono_buf[..mono_len]);
                     }
                 }
             },

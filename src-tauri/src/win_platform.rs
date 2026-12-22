@@ -16,12 +16,12 @@ mod imp {
         QUNS_RUNNING_D3D_FULL_SCREEN,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetClassNameW, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect,
-        IsIconic, IsWindowVisible, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos,
-        GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
-        SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_SHOWWINDOW,
-        WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+        GetClassNameW, GetForegroundWindow, GetSystemMetrics, GetWindow, GetWindowLongPtrW,
+        GetWindowRect, IsIconic, IsWindowVisible, SetWindowDisplayAffinity, SetWindowLongPtrW,
+        SetWindowPos, GWL_EXSTYLE, GWL_STYLE, GW_HWNDPREV, HWND_TOPMOST, SM_CXVIRTUALSCREEN,
+        SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WS_CAPTION,
+        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
     };
 
     unsafe extern "system" fn monitor_enum_proc(
@@ -87,12 +87,69 @@ mod imp {
         list
     }
 
+    #[derive(Clone)]
+    struct RawMonitorRects {
+        id: String,
+        is_primary: bool,
+        full: RECT,
+        work: RECT,
+    }
+
+    unsafe extern "system" fn raw_monitor_enum_proc(
+        hmonitor: HMONITOR,
+        _hdc: HDC,
+        _lprect: *mut RECT,
+        lparam: LPARAM,
+    ) -> BOOL {
+        let list = &mut *(lparam.0 as *mut Vec<RawMonitorRects>);
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        if GetMonitorInfoW(hmonitor, &mut info.monitorInfo as *mut _ as *mut _).as_bool() {
+            let raw_name = String::from_utf16_lossy(
+                &info
+                    .szDevice
+                    .iter()
+                    .copied()
+                    .take_while(|&c| c != 0)
+                    .collect::<Vec<u16>>(),
+            );
+            let is_primary = (info.monitorInfo.dwFlags & 1) != 0;
+            let idx = list.len() + 1;
+            list.push(RawMonitorRects {
+                id: if raw_name.is_empty() {
+                    format!("display_{}", idx)
+                } else {
+                    raw_name
+                },
+                is_primary,
+                full: info.monitorInfo.rcMonitor,
+                work: info.monitorInfo.rcWork,
+            });
+        }
+        BOOL(1)
+    }
+
+    fn enumerate_raw_monitors() -> Vec<RawMonitorRects> {
+        let mut list: Vec<RawMonitorRects> = Vec::new();
+        unsafe {
+            let ptr = &mut list as *mut Vec<RawMonitorRects> as isize;
+            let _ = EnumDisplayMonitors(
+                HDC(std::ptr::null_mut()),
+                None,
+                Some(raw_monitor_enum_proc),
+                LPARAM(ptr),
+            );
+        }
+        list
+    }
+
     /// Applies OS-level click-through, non-activating, toolwindow, screen-capture protection,
     /// and positions the transparent edge halo overlay over the chosen monitor(s).
     pub fn configure_halo_hwnd(
         hwnd_raw: isize,
         monitor_mode: &str,
         exclude_from_capture: bool,
+        avoid_taskbar: bool,
         show_now: bool,
     ) {
         let hwnd = HWND(hwnd_raw as *mut c_void);
@@ -113,7 +170,7 @@ mod imp {
             };
             let _ = SetWindowDisplayAffinity(hwnd, affinity);
 
-            let (x, y, w, h) = resolve_monitor_rect(monitor_mode);
+            let (x, y, w, h) = resolve_monitor_rect(monitor_mode, avoid_taskbar);
             let mut flags = SWP_NOACTIVATE | SWP_FRAMECHANGED;
             if show_now {
                 flags |= SWP_SHOWWINDOW;
@@ -122,7 +179,40 @@ mod imp {
         }
     }
 
-    fn resolve_monitor_rect(monitor_mode: &str) -> (i32, i32, i32, i32) {
+    /// Gently re-asserts HWND_TOPMOST when Windows taskbar (`Shell_TrayWnd`) rises above our
+    /// click-through halo after the user interacts with the taskbar or Start menu.
+    pub fn reassert_halo_topmost(hwnd_raw: isize) {
+        let hwnd = HWND(hwnd_raw as *mut c_void);
+        unsafe {
+            if !IsWindowVisible(hwnd).as_bool() {
+                return;
+            }
+            // Check if any topmost window (such as Shell_TrayWnd) moved above us
+            if let Ok(prev) = GetWindow(hwnd, GW_HWNDPREV) {
+                if !prev.0.is_null() {
+                    let _ = SetWindowPos(
+                        hwnd,
+                        HWND_TOPMOST,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                }
+            }
+        }
+    }
+
+    pub fn open_external_url(url: &str) -> Result<(), String> {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("打开外部链接失败：{}", e))
+    }
+
+    fn resolve_monitor_rect(monitor_mode: &str, avoid_taskbar: bool) -> (i32, i32, i32, i32) {
         if monitor_mode == "all" {
             unsafe {
                 let x = GetSystemMetrics(SM_XVIRTUALSCREEN);
@@ -132,7 +222,7 @@ mod imp {
                 return (x, y, w, h);
             }
         }
-        let monitors = enumerate_monitors();
+        let monitors = enumerate_raw_monitors();
         let chosen = if monitor_mode == "primary" {
             monitors.iter().find(|m| m.is_primary).or_else(|| monitors.first())
         } else {
@@ -143,7 +233,8 @@ mod imp {
                 .or_else(|| monitors.first())
         };
         if let Some(m) = chosen {
-            (m.x, m.y, m.width as i32, m.height as i32)
+            let r = if avoid_taskbar { m.work } else { m.full };
+            (r.left, r.top, (r.right - r.left).max(640), (r.bottom - r.top).max(480))
         } else {
             (0, 0, 1920, 1080)
         }
@@ -247,7 +338,11 @@ mod imp {
         }]
     }
 
-    pub fn configure_halo_hwnd(_: isize, _: &str, _: bool, _: bool) {}
+    pub fn configure_halo_hwnd(_: isize, _: &str, _: bool, _: bool, _: bool) {}
+    pub fn reassert_halo_topmost(_: isize) {}
+    pub fn open_external_url(_: &str) -> Result<(), String> {
+        Err("当前平台不支持桌面外部链接启动".to_string())
+    }
     pub fn is_fullscreen_app_active(_: &[isize]) -> bool {
         false
     }

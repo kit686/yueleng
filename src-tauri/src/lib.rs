@@ -12,8 +12,7 @@ use std::time::{Duration, Instant};
 use audio_engine::{AudioDeviceInfo, SafeAudioEngine};
 use base64::Engine as _;
 use lume_core::dsp::{
-    estimate_lyric_offset_detailed, estimate_lyric_offset_ms, extract_waveform_peaks,
-    RealtimeAnalyzer, WAVEFORM_BARS,
+    estimate_lyric_offset_detailed, extract_waveform_peaks, PcmTap, RealtimeAnalyzer, WAVEFORM_BARS,
 };
 use lume_core::lan_sync::{pull_from_lan_peer, start_lan_sync_server, LanSyncHandle};
 use lume_core::library::LibraryStore;
@@ -23,10 +22,11 @@ use lume_core::online_meta::{
     search_online_candidates,
 };
 use lume_core::palettes::{curated_palettes, palette_by_mood, resolve_track_palette, rgb_to_hex, ColorEvolver};
+use lume_core::updater::check_for_updates as check_updates_core;
 use lume_core::{
-    AudioTelemetry, EnrichOutcome, HaloConfig, LibrarySnapshot, LyricAlignOutcome, MonitorInfo,
-    MoodId, MoodPalette, OnlineMatchCandidate, PaletteColors, PlaybackMode, PlaybackState,
-    Playlist, SyncStatus, Track, TrackToastEvent,
+    AudioTelemetry, EnrichOutcome, HaloConfig, LanPullResult, LibrarySnapshot, LyricAlignOutcome,
+    MonitorInfo, MoodId, MoodPalette, OnlineMatchCandidate, PaletteColors, PlaybackMode,
+    PlaybackState, Playlist, SyncStatus, Track, TrackToastEvent, UpdateCheckResult,
 };
 use parking_lot::Mutex;
 use smtc::{MediaKeyAction, SmtcController};
@@ -49,6 +49,7 @@ struct PlatformInfo {
 struct SharedAppState {
     library: Arc<LibraryStore>,
     audio: SafeAudioEngine,
+    pcm_tap: Arc<Mutex<PcmTap>>,
     analyzer: Arc<Mutex<RealtimeAnalyzer>>,
     color_evolver: Mutex<ColorEvolver>,
     playback: Mutex<PlaybackState>,
@@ -380,17 +381,8 @@ async fn enrich_single_track(
         }
     }
     if let Some(lyrics) = assets.lyrics {
-        let track_path = PathBuf::from(&track.file_path);
-        let lyrics_for_align = lyrics.clone();
-        let auto_offset = tokio::task::spawn_blocking(move || {
-            estimate_lyric_offset_ms(&track_path, &lyrics_for_align).unwrap_or(0)
-        })
-        .await
-        .unwrap_or(0);
+        // Keep online synced lyrics cleanly at 0ms by default (never auto-overwrite with speculative acoustic shift)
         if state.library.set_track_lyrics(&track_id, lyrics).is_some() {
-            if auto_offset != 0 {
-                let _ = state.library.set_track_lyric_offset(&track_id, auto_offset);
-            }
             lyrics_updated = true;
         }
     }
@@ -464,6 +456,7 @@ fn sync_halo_window_visibility(app: &AppHandle, state: &SharedAppState, show: bo
                         hwnd,
                         &cfg.monitor_mode,
                         cfg.exclude_from_capture,
+                        cfg.avoid_taskbar,
                         true,
                     );
                 }
@@ -495,6 +488,7 @@ fn apply_halo_window_geometry(app: &AppHandle, cfg: &HaloConfig, show_now: bool)
                     hwnd,
                     &cfg.monitor_mode,
                     cfg.exclude_from_capture,
+                    cfg.avoid_taskbar,
                     show_now,
                 );
             }
@@ -696,21 +690,8 @@ async fn apply_online_candidate(
     if apply_lyrics {
         let parsed = fetch_candidate_lyrics(&candidate).await?;
         if !parsed.is_empty() {
-            let auto_offset = if let Some(track) = state.library.get_track(&track_id) {
-                let track_path = PathBuf::from(&track.file_path);
-                let lyr_clone = parsed.clone();
-                tokio::task::spawn_blocking(move || {
-                    estimate_lyric_offset_ms(&track_path, &lyr_clone).unwrap_or(0)
-                })
-                .await
-                .unwrap_or(0)
-            } else {
-                0
-            };
+            // Preserve authentic online LRC timestamps at 0ms; user can tap-sync or run acoustic alignment on demand
             state.library.set_track_lyrics(&track_id, parsed);
-            if auto_offset != 0 {
-                let _ = state.library.set_track_lyric_offset(&track_id, auto_offset);
-            }
             lyrics_updated = true;
         }
     }
@@ -858,21 +839,18 @@ async fn auto_align_track_lyrics(
     let conf_pct = (estimate.confidence * 100.0).round() as u32;
     let abs_sec = (estimate.offset_ms.abs() as f64) / 1000.0;
     let message = if estimate.offset_ms == 0 {
-        if estimate.confidence >= 0.30 {
+        if estimate.confidence >= 0.35 {
             format!(
-                "声学人声波形检测完成：当前歌词与演唱基本同步（0.0s，匹配度 {}%）",
+                "声学检测完成：当前歌词与演唱基本同步（0.0s，置信度 {}%）",
                 conf_pct
             )
         } else {
-            format!(
-                "已完成人声波形分析（偏移 0.0s，人声分离度 {}%）；若伴奏混叠较重，可用下方 ±0.5s / ±0.1s 微调",
-                conf_pct
-            )
+            "伴奏混叠或循环节拍较重，已保持 0.0s；建议播放时直接点「唱到这句 · 瞬间对齐」".to_string()
         }
     } else {
         let dir = if estimate.offset_ms > 0 { "提前" } else { "延后" };
         format!(
-            "已按人声声学波形将歌词{} {:.2}s（匹配度 {}%）",
+            "已按人声声学波形将歌词{} {:.2}s（置信度 {}%）",
             dir, abs_sec, conf_pct
         )
     };
@@ -1087,7 +1065,35 @@ fn request_android_permissions(kind: String) -> bool {
     match kind.as_str() {
         "overlay" => android_bridge::request_overlay_permission(),
         "audio" | "media" => android_bridge::request_audio_permission(),
+        "camera" => android_bridge::request_camera_permission(),
         _ => false,
+    }
+}
+
+#[tauri::command]
+async fn check_for_updates() -> Result<UpdateCheckResult, String> {
+    let current = env!("CARGO_PKG_VERSION");
+    let platform = if cfg!(target_os = "android") {
+        "android"
+    } else {
+        "windows"
+    };
+    check_updates_core(current, platform).await
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+        return Err("仅支持打开 http/https 链接".to_string());
+    }
+    #[cfg(target_os = "android")]
+    {
+        android_bridge::open_external_url(trimmed)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        win_platform::open_external_url(trimmed)
     }
 }
 
@@ -1192,10 +1198,14 @@ async fn pull_from_lan_peer_cmd(
     app: AppHandle,
     state: State<'_, Arc<SharedAppState>>,
     peer_url: String,
-) -> Result<u32, String> {
-    let count = pull_from_lan_peer(state.library.clone(), &peer_url).await?;
+) -> Result<LanPullResult, String> {
+    let app_prog = app.clone();
+    let progress_cb = Arc::new(move |p: lume_core::LanPullProgress| {
+        let _ = app_prog.emit("lume://sync-progress", &p);
+    });
+    let res = pull_from_lan_peer(state.library.clone(), &peer_url, Some(progress_cb)).await?;
     let _ = app.emit("lume://library-updated", &state.library.snapshot());
-    Ok(count)
+    Ok(res)
 }
 
 #[tauri::command]
@@ -1354,12 +1364,14 @@ pub fn run() {
             };
 
             let library = Arc::new(LibraryStore::open(data_dir));
+            let pcm_tap = Arc::new(Mutex::new(PcmTap::new(48000)));
             let analyzer = Arc::new(Mutex::new(RealtimeAnalyzer::new(48000)));
-            let audio = SafeAudioEngine::new(analyzer.clone());
+            let audio = SafeAudioEngine::new(pcm_tap.clone());
 
             let state = Arc::new(SharedAppState {
                 library,
                 audio,
+                pcm_tap,
                 analyzer,
                 color_evolver: Mutex::new(ColorEvolver::new()),
                 playback: Mutex::new(PlaybackState::default()),
@@ -1522,6 +1534,12 @@ pub fn run() {
                     let mut last_env_check = Instant::now() - Duration::from_secs(10);
                     let mut on_battery = false;
                     let mut last_main_bg = false;
+                    #[cfg(target_os = "android")]
+                    let mut android_webview_tick: u32 = 0;
+                    #[cfg(target_os = "android")]
+                    let mut android_held_kick: f32 = 0.0;
+                    #[cfg(target_os = "android")]
+                    let mut android_held_snare: f32 = 0.0;
 
                     loop {
                         let now = Instant::now();
@@ -1584,6 +1602,14 @@ pub fn run() {
 
                                 sync_halo_window_visibility(&app_loop, &st_loop, should_show, &cfg);
 
+                                // Keep click-through edge halo cleanly above Windows taskbar even after
+                                // the user clicks the taskbar or Start button (fixes intermittent taskbar clipping)
+                                if should_show && !fullscreen_suppressed {
+                                    if let Some(h) = halo_hwnd {
+                                        win_platform::reassert_halo_topmost(h);
+                                    }
+                                }
+
                                 let reason = if fullscreen_suppressed {
                                     Some("检测到全屏视频/游戏，已自动避让".to_string())
                                 } else {
@@ -1619,6 +1645,14 @@ pub fn run() {
 
                                 sync_halo_window_visibility(&app_loop, &st_loop, should_show, &cfg);
 
+                                // Keep click-through edge halo cleanly above Windows taskbar even after
+                                // the user clicks the taskbar or Start button (fixes intermittent taskbar clipping)
+                                if should_show && !fullscreen_suppressed {
+                                    if let Some(h) = halo_hwnd {
+                                        win_platform::reassert_halo_topmost(h);
+                                    }
+                                }
+
                                 let reason = if cfg.enabled && !has_perm {
                                     Some("需授予「悬浮窗权限」以在后台显示系统边缘光圈".to_string())
                                 } else {
@@ -1633,12 +1667,29 @@ pub fn run() {
                         let fps_target: u32 = if cfg.adaptive_fps && on_battery { 30 } else { 60 };
                         let is_playing = st_loop.audio.is_playing();
 
-                        let (spectrum, bass, mid, treble, energy, brightness) = {
-                            let mut an = st_loop.analyzer.lock();
+                        let (spectrum, bass, mid, treble, energy, brightness, beat_kick, snare_snap) = {
                             if is_playing {
-                                let sp = an.compute();
-                                (sp, an.bass, an.mid, an.treble, an.energy, an.brightness)
+                                // Copy latest 2048 PCM samples in <1µs, then drop tap lock BEFORE running FFT
+                                let mut pcm_window = [0.0f32; 2048];
+                                let sr = {
+                                    let tap = st_loop.pcm_tap.lock();
+                                    tap.snapshot_latest(&mut pcm_window);
+                                    tap.sample_rate()
+                                };
+                                let mut an = st_loop.analyzer.lock();
+                                let sp = an.compute_from_window(&pcm_window, sr);
+                                (
+                                    sp,
+                                    an.bass,
+                                    an.mid,
+                                    an.treble,
+                                    an.energy,
+                                    an.brightness,
+                                    an.beat_kick,
+                                    an.snare_snap,
+                                )
                             } else {
+                                let mut an = st_loop.analyzer.lock();
                                 an.decay_when_paused();
                                 (
                                     vec![0.0; lume_core::dsp::SPECTRUM_BINS],
@@ -1647,6 +1698,8 @@ pub fn run() {
                                     an.treble,
                                     an.energy,
                                     an.brightness,
+                                    an.beat_kick,
+                                    an.snare_snap,
                                 )
                             }
                         };
@@ -1666,6 +1719,8 @@ pub fn run() {
                             energy,
                             brightness,
                             chorus_bloom,
+                            beat_kick,
+                            snare_snap,
                             active_colors,
                             mood_id,
                             mood_label_en: mood_meta.label_en,
@@ -1693,11 +1748,22 @@ pub fn run() {
 
                         #[cfg(target_os = "android")]
                         {
-                            if !android_bridge::is_app_backgrounded() {
-                                let _ = app_loop.emit_to("main", "lume://telemetry", &telemetry);
-                            }
+                            // Native OpenGL ES halo gets crisp 60Hz zero-JSON JNI float array directly
                             if android_bridge::is_halo_visible() {
                                 android_bridge::push_telemetry(&telemetry, &cfg);
+                            }
+                            // WebView receives steady 30Hz IPC with peak-held beat impulses so Android JS
+                            // bridge never queues up / lags behind the audio beat!
+                            android_held_kick = android_held_kick.max(telemetry.beat_kick);
+                            android_held_snare = android_held_snare.max(telemetry.snare_snap);
+                            android_webview_tick = android_webview_tick.wrapping_add(1);
+                            if !android_bridge::is_app_backgrounded() && (android_webview_tick % 2 == 0) {
+                                let mut wv_tel = telemetry;
+                                wv_tel.beat_kick = android_held_kick;
+                                wv_tel.snare_snap = android_held_snare;
+                                android_held_kick = 0.0;
+                                android_held_snare = 0.0;
+                                let _ = app_loop.emit_to("main", "lume://telemetry", &wv_tel);
                             }
                         }
 
@@ -1712,6 +1778,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_platform_info,
             request_android_permissions,
+            check_for_updates,
+            open_external_url,
             scan_android_music,
             import_audio_bytes,
             import_cover_bytes,

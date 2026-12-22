@@ -192,6 +192,67 @@ pub fn analyze_audio_file(path: &Path, genre_tag: Option<&str>) -> Option<Acoust
     Some(profile)
 }
 
+/// Ultra-low-contention PCM sample tap shared between the real-time audio callback
+/// and the telemetry FFT thread so audio callbacks never drop samples while FFT runs.
+pub struct PcmTap {
+    ring: Vec<f32>,
+    write_pos: usize,
+    sample_rate: u32,
+}
+
+impl PcmTap {
+    pub fn new(sample_rate: u32) -> Self {
+        Self {
+            ring: vec![0.0; FFT_SIZE * 2],
+            write_pos: 0,
+            sample_rate: sample_rate.max(8000),
+        }
+    }
+
+    pub fn set_sample_rate(&mut self, sample_rate: u32) {
+        self.sample_rate = sample_rate.max(8000);
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    #[inline]
+    pub fn push_mono(&mut self, samples: &[f32]) {
+        let cap = self.ring.len();
+        if cap == 0 || samples.is_empty() {
+            return;
+        }
+        // Keep only the latest `cap` samples if a huge chunk arrives
+        let slice = if samples.len() > cap {
+            &samples[samples.len() - cap..]
+        } else {
+            samples
+        };
+        let first = (cap - self.write_pos).min(slice.len());
+        self.ring[self.write_pos..self.write_pos + first].copy_from_slice(&slice[..first]);
+        let rem = slice.len() - first;
+        if rem > 0 {
+            self.ring[..rem].copy_from_slice(&slice[first..]);
+            self.write_pos = rem;
+        } else {
+            self.write_pos = (self.write_pos + first) % cap;
+        }
+    }
+
+    /// Copies the most recent `out.len()` samples in chronological order (<1 microsecond).
+    pub fn snapshot_latest(&self, out: &mut [f32]) {
+        let cap = self.ring.len();
+        let n = out.len().min(cap);
+        let start = (self.write_pos + cap - n) % cap;
+        let first = (cap - start).min(n);
+        out[..first].copy_from_slice(&self.ring[start..start + first]);
+        if n > first {
+            out[first..n].copy_from_slice(&self.ring[..n - first]);
+        }
+    }
+}
+
 /// Real-time 64-bin logarithmic perceptual FFT analyzer for the living stage & silk edge halo.
 pub struct RealtimeAnalyzer {
     fft: Arc<dyn Fft<f32>>,
@@ -200,11 +261,18 @@ pub struct RealtimeAnalyzer {
     write_pos: usize,
     smoothed_bins: Vec<f32>,
     sample_rate: f32,
+    prev_sub_raw: f32,
+    sub_mean: f32,
+    prev_snare_raw: f32,
+    snare_mean: f32,
+    kick_cooldown: u8,
     pub bass: f32,
     pub mid: f32,
     pub treble: f32,
     pub energy: f32,
     pub brightness: f32,
+    pub beat_kick: f32,
+    pub snare_snap: f32,
 }
 
 impl RealtimeAnalyzer {
@@ -221,11 +289,18 @@ impl RealtimeAnalyzer {
             write_pos: 0,
             smoothed_bins: vec![0.0; SPECTRUM_BINS],
             sample_rate: sample_rate.max(8000) as f32,
+            prev_sub_raw: 0.0,
+            sub_mean: 0.08,
+            prev_snare_raw: 0.0,
+            snare_mean: 0.06,
+            kick_cooldown: 0,
             bass: 0.0,
             mid: 0.0,
             treble: 0.0,
             energy: 0.0,
             brightness: 0.45,
+            beat_kick: 0.0,
+            snare_snap: 0.0,
         }
     }
 
@@ -247,18 +322,46 @@ impl RealtimeAnalyzer {
                 *b = 0.0;
             }
         }
-        self.bass *= 0.86;
+        self.bass *= 0.84;
         self.mid *= 0.86;
         self.treble *= 0.86;
         self.energy *= 0.86;
+        self.beat_kick *= 0.72;
+        self.snare_snap *= 0.72;
+        self.prev_sub_raw *= 0.8;
+        self.prev_snare_raw *= 0.8;
+        self.kick_cooldown = 0;
     }
 
     pub fn compute(&mut self) -> Vec<f32> {
+        let mut window = [0.0f32; FFT_SIZE];
+        for i in 0..FFT_SIZE {
+            let idx = (self.write_pos + i) % FFT_SIZE;
+            window[i] = self.ring[idx];
+        }
+        self.compute_window(&window)
+    }
+
+    pub fn compute_from_window(&mut self, window: &[f32], sample_rate: u32) -> Vec<f32> {
+        self.sample_rate = sample_rate.max(8000) as f32;
+        let mut arr = [0.0f32; FFT_SIZE];
+        let copy_len = window.len().min(FFT_SIZE);
+        arr[..copy_len].copy_from_slice(&window[..copy_len]);
+        self.compute_window(&arr)
+    }
+
+    pub fn compute_from_tap(&mut self, tap: &PcmTap) -> Vec<f32> {
+        self.sample_rate = tap.sample_rate() as f32;
+        let mut window = [0.0f32; FFT_SIZE];
+        tap.snapshot_latest(&mut window);
+        self.compute_window(&window)
+    }
+
+    fn compute_window(&mut self, window: &[f32; FFT_SIZE]) -> Vec<f32> {
         let mut buffer = Vec::with_capacity(FFT_SIZE);
         let mut sum_sq = 0.0f32;
         for i in 0..FFT_SIZE {
-            let idx = (self.write_pos + i) % FFT_SIZE;
-            let sample = self.ring[idx];
+            let sample = window[i];
             sum_sq += sample * sample;
             buffer.push(Complex::new(sample * self.hann[i], 0.0));
         }
@@ -272,6 +375,65 @@ impl RealtimeAnalyzer {
         let max_hz = (self.sample_rate * 0.45).min(14500.0);
         let log_min = min_hz.ln();
         let log_max = max_hz.ln();
+
+        // Instantaneous pre-smoothed sub-bass (38..145Hz) & snare/percussion (1400..5200Hz)
+        // energy for tight, low-latency beat impulse detection (fixes off-beat lag on Android & Desktop)
+        let sub_i0 = ((38.0 / bin_hz).floor() as usize).clamp(1, half - 1);
+        let sub_i1 = ((145.0 / bin_hz).ceil() as usize).clamp(sub_i0 + 1, half);
+        let sn_i0 = ((1400.0 / bin_hz).floor() as usize).clamp(1, half - 1);
+        let sn_i1 = ((5200.0 / bin_hz).ceil() as usize).clamp(sn_i0 + 1, half);
+
+        let mut sub_energy = 0.0f32;
+        for idx in sub_i0..sub_i1 {
+            let m = buffer[idx].norm() / (FFT_SIZE as f32 * 0.25);
+            sub_energy += m * m;
+        }
+        let sub_raw = ((sub_energy / (sub_i1 - sub_i0).max(1) as f32).sqrt() * 2.2)
+            .ln_1p()
+            .clamp(0.0, 1.5);
+
+        let mut sn_energy = 0.0f32;
+        for idx in sn_i0..sn_i1 {
+            let m = buffer[idx].norm() / (FFT_SIZE as f32 * 0.25);
+            sn_energy += m * m;
+        }
+        let snare_raw = ((sn_energy / (sn_i1 - sn_i0).max(1) as f32).sqrt() * 3.8)
+            .ln_1p()
+            .clamp(0.0, 1.5);
+
+        // Adaptive spectral-flux onset detector with refractory debounce
+        let sub_flux = (sub_raw - self.prev_sub_raw).max(0.0);
+        let sub_excess = (sub_raw - self.sub_mean * 1.14 - 0.025).max(0.0);
+        self.prev_sub_raw = sub_raw;
+        self.sub_mean = self.sub_mean * 0.93 + sub_raw * 0.07;
+
+        if self.kick_cooldown > 0 {
+            self.kick_cooldown -= 1;
+        }
+        let kick_strength = (sub_flux * 2.8 + sub_excess * 2.1).clamp(0.0, 1.0);
+        if self.kick_cooldown == 0 && sub_flux > 0.032 && sub_raw > self.sub_mean * 1.10 + 0.04 {
+            self.beat_kick = self.beat_kick.max((0.36 + kick_strength * 0.64).clamp(0.0, 1.0));
+            self.kick_cooldown = 7; // ~115ms @ 60Hz -> clean single pulse per kick up to ~260 BPM
+        } else {
+            self.beat_kick *= 0.80;
+            if self.beat_kick < 0.005 {
+                self.beat_kick = 0.0;
+            }
+        }
+
+        let snare_flux = (snare_raw - self.prev_snare_raw).max(0.0);
+        let snare_excess = (snare_raw - self.snare_mean * 1.18 - 0.02).max(0.0);
+        self.prev_snare_raw = snare_raw;
+        self.snare_mean = self.snare_mean * 0.92 + snare_raw * 0.08;
+        let sn_pulse = (snare_flux * 3.2 + snare_excess * 1.8).clamp(0.0, 1.0);
+        if sn_pulse > 0.14 {
+            self.snare_snap = self.snare_snap.max(sn_pulse);
+        } else {
+            self.snare_snap *= 0.78;
+            if self.snare_snap < 0.005 {
+                self.snare_snap = 0.0;
+            }
+        }
 
         let mut mag_sum = 0.0f32;
         let mut freq_weighted = 0.0f32;
@@ -298,29 +460,32 @@ impl RealtimeAnalyzer {
             let tilt = 1.0 + (b as f32 / SPECTRUM_BINS as f32) * 1.45;
             let val = ((peak * tilt).ln_1p() * 1.35).clamp(0.0, 1.0);
 
-            // Fast silky attack, graceful velvet decay
+            // Crisp attack (0.56) so bass/percussion hits right on the beat, silky velvet decay (0.18)
             let prev = self.smoothed_bins[b];
-            let alpha = if val > prev { 0.44 } else { 0.16 };
+            let alpha = if val > prev { 0.56 } else { 0.18 };
             self.smoothed_bins[b] = prev + (val - prev) * alpha;
         }
 
         // Spatial neighbor blend for ultra-silky curve aesthetics
         let mut silky = self.smoothed_bins.clone();
         for i in 1..(SPECTRUM_BINS - 1) {
-            silky[i] = self.smoothed_bins[i - 1] * 0.2
-                + self.smoothed_bins[i] * 0.6
-                + self.smoothed_bins[i + 1] * 0.2;
+            silky[i] = self.smoothed_bins[i - 1] * 0.18
+                + self.smoothed_bins[i] * 0.64
+                + self.smoothed_bins[i + 1] * 0.18;
         }
 
         let bass_raw: f32 = silky[0..12].iter().sum::<f32>() / 12.0;
         let mid_raw: f32 = silky[12..38].iter().sum::<f32>() / 26.0;
         let treble_raw: f32 = silky[38..64].iter().sum::<f32>() / 26.0;
 
-        self.bass = self.bass * 0.72 + bass_raw * 0.28;
-        self.mid = self.mid * 0.75 + mid_raw * 0.25;
-        self.treble = self.treble * 0.72 + treble_raw * 0.28;
+        // Asymmetric fast-attack bass tracking eliminates sluggish rhythm lag
+        let bass_alpha = if bass_raw > self.bass { 0.55 } else { 0.24 };
+        self.bass = self.bass + (bass_raw - self.bass) * bass_alpha;
+        self.mid = self.mid * 0.72 + mid_raw * 0.28;
+        self.treble = self.treble * 0.68 + treble_raw * 0.32;
         let target_e = (rms * 3.2).clamp(0.0, 1.0);
-        self.energy = self.energy * 0.80 + target_e * 0.20;
+        let e_alpha = if target_e > self.energy { 0.38 } else { 0.18 };
+        self.energy = self.energy + (target_e - self.energy) * e_alpha;
 
         if mag_sum > 1e-4 {
             let centroid = freq_weighted / mag_sum;
@@ -596,7 +761,8 @@ pub fn estimate_lyric_offset_detailed(
         return Err("音频有效时长过短，无法执行声学对齐".to_string());
     }
 
-    // Light 3-frame (150ms) smoothing to suppress single-frame drum transients
+    // Light 3-frame (150ms) smoothing + 3-7Hz syllabic modulation contrast
+    // Real singing fluctuates strongly at syllable pace (~150-350ms), whereas flat synth drones stay static.
     let mut smooth_v = vec![0.0f32; n];
     for i in 0..n {
         let p = raw_vocal[i.saturating_sub(1)];
@@ -605,8 +771,26 @@ pub fn estimate_lyric_offset_detailed(
         smooth_v[i] = p * 0.22 + c * 0.56 + nx * 0.22;
     }
 
+    let mut modulated_v = vec![0.0f32; n];
+    for i in 0..n {
+        let lo = i.saturating_sub(6);
+        let hi = (i + 7).min(n);
+        let mut local_mean = 0.0f32;
+        for k in lo..hi {
+            local_mean += smooth_v[k];
+        }
+        local_mean /= (hi - lo).max(1) as f32;
+        let mut local_dev = 0.0f32;
+        for k in lo..hi {
+            local_dev += (smooth_v[k] - local_mean).abs();
+        }
+        local_dev /= (hi - lo).max(1) as f32;
+        // Boost passages with authentic syllabic dynamics while keeping core vocal level dominant
+        modulated_v[i] = smooth_v[i] * (0.82 + (local_dev * 1.8).min(0.45));
+    }
+
     // Robust percentile scaling (p15 = instrumental floor, p90 = strong vocal peak)
-    let mut sorted = smooth_v.clone();
+    let mut sorted = modulated_v.clone();
     sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let p15 = sorted[((n as f32 * 0.15) as usize).min(n - 1)];
     let p90 = sorted[((n as f32 * 0.90) as usize).min(n - 1)];
@@ -616,11 +800,11 @@ pub fn estimate_lyric_offset_detailed(
     let mut v_act = vec![0.0f32; n];
     let mut v_onset = vec![0.0f32; n];
     for i in 0..n {
-        let u = ((smooth_v[i] - p15) / span).clamp(0.0, 1.35);
+        let u = ((modulated_v[i] - p15) / span).clamp(0.0, 1.35);
         v_act[i] = (u * 2.0 - 0.85).clamp(-1.0, 1.5);
         if i >= 2 {
             // 100ms step-up onset catches syllable/phrase entrances much cleaner than 50ms jitter
-            let delta = (smooth_v[i] - smooth_v[i - 2].min(smooth_v[i - 1])) / span;
+            let delta = (modulated_v[i] - modulated_v[i - 2].min(modulated_v[i - 1])) / span;
             v_onset[i] = delta.max(0.0).min(1.8);
         }
     }
@@ -695,10 +879,14 @@ pub fn estimate_lyric_offset_detailed(
         }
     }
 
-    // Scoring function: weighted Pearson correlation between vocal curve & shifted LRC template
-    // + phrase-start onset contrast (especially strong at intro-to-verse & post-interlude entries!)
-    let score_offset = |offset_ms: i64| -> Option<f32> {
-        // audio_ms = lyric_ms - offset_ms  =>  audio_frame = lyric_frame - shift_f
+    // Scoring function over an arbitrary lyric frame slice [range_lo..range_hi) so we can verify
+    // both global alignment AND first-half / second-half split consistency (prevents chorus/synth false locks!)
+    // Returns `(composite_score, pearson_r)`.
+    let score_offset_range = |offset_ms: i64, range_lo: usize, range_hi: usize, phrase_lo: usize, phrase_hi: usize, require_full_coverage: bool| -> Option<(f32, f32)> {
+        // Physically, the first vocal line cannot happen more than 1.8s before the audio even starts.
+        if require_full_coverage && (first_lrc_ms - offset_ms) < -1800 {
+            return None;
+        }
         let shift_f = (offset_ms as f32 / HOP_MS as f32).round() as isize;
 
         let mut sw = 0.0f64;
@@ -709,9 +897,13 @@ pub fn estimate_lyric_offset_detailed(
         let mut sxy = 0.0f64;
         let mut overlap_frames = 0usize;
 
-        let f_start_lrc = shift_f.max(0) as usize;
-        let f_end_lrc = ((n as isize + shift_f).max(0) as usize).min(tpl_frames);
-        if f_end_lrc <= f_start_lrc + 40 {
+        let f_start_lrc = (shift_f.max(0) as usize).max(range_lo);
+        let f_end_lrc = ((n as isize + shift_f).max(0) as usize).min(tpl_frames).min(range_hi);
+        let range_span = range_hi.saturating_sub(range_lo).max(1);
+        if f_end_lrc <= f_start_lrc + 30 {
+            return None;
+        }
+        if require_full_coverage && (f_end_lrc - f_start_lrc) * 100 < range_span * 62 {
             return None;
         }
 
@@ -729,7 +921,7 @@ pub fn estimate_lyric_offset_detailed(
             overlap_frames += 1;
         }
 
-        if overlap_frames < 50 || sw < 10.0 {
+        if overlap_frames < 36 || sw < 8.0 {
             return None;
         }
 
@@ -744,7 +936,9 @@ pub fn estimate_lyric_offset_detailed(
         let mut onset_w = 0.0f32;
         let mut covered_phrases = 0usize;
 
-        for (pi, p) in phrases.iter().enumerate() {
+        let sub_phrases = &phrases[phrase_lo..phrase_hi.min(phrases.len())];
+        for (rel_idx, p) in sub_phrases.iter().enumerate() {
+            let pi = phrase_lo + rel_idx;
             let audio_start_ms = p.start_ms - offset_ms;
             if audio_start_ms < 0 {
                 continue;
@@ -755,7 +949,6 @@ pub fn estimate_lyric_offset_detailed(
             }
             covered_phrases += 1;
 
-            // Peak vocal onset right at [af - 1 .. af + 4] ([-50ms .. +200ms] around lyric start)
             let mut local_onset = 0.0f32;
             let lo_idx = af.saturating_sub(1);
             let hi_idx = (af + 4).min(n - 1);
@@ -764,17 +957,15 @@ pub fn estimate_lyric_offset_detailed(
                     local_onset = v_onset[k];
                 }
             }
-            // Sustained vocal level right after entry [af .. af + 8]
             let post_hi = (af + 8).min(n);
             let post_avg = v_act[af..post_hi].iter().sum::<f32>() / (post_hi - af).max(1) as f32;
 
-            let mut phrase_score = local_onset * 0.55 + post_avg * 0.35;
-            let mut w = if p.is_entry { 2.2 } else { 0.85 };
+            let mut phrase_score = local_onset * 0.52 + post_avg * 0.36;
+            let mut w = if p.is_entry { 2.1 } else { 0.85 };
             if pi == 0 {
-                w = 3.2;
+                w = 2.8;
             }
 
-            // Step-up boundary contrast before intro/interlude entry
             if p.is_entry && af >= 8 {
                 let pre_lo = af.saturating_sub(12);
                 let pre_hi = af.saturating_sub(3);
@@ -787,25 +978,34 @@ pub fn estimate_lyric_offset_detailed(
             onset_w += w;
         }
 
-        let min_needed = (phrases.len() / 3).clamp(2, 6);
+        let min_needed = if require_full_coverage {
+            ((sub_phrases.len() * 7) / 10).max(3)
+        } else {
+            (sub_phrases.len() / 2).clamp(2, 5)
+        };
         if covered_phrases < min_needed || onset_w < 1.0 {
             return None;
         }
 
         let onset_norm = (onset_acc / onset_w).clamp(-1.5, 1.5);
-        Some(pearson_r * 0.65 + onset_norm * 0.35)
+        Some((pearson_r * 0.68 + onset_norm * 0.32, pearson_r))
     };
 
-    // Stage 1: Wide coarse sweep across [-25,000ms .. +25,000ms] in 200ms steps
-    const MAX_SEARCH_MS: i64 = 25_000;
+    let score_offset = |offset_ms: i64| -> Option<(f32, f32)> {
+        score_offset_range(offset_ms, 0, tpl_frames, 0, phrases.len(), true)
+    };
+
+    // Stage 1: Controlled coarse sweep across [-15,000ms .. +15,000ms] in 200ms steps
+    // Tighter ±15s bound covers real intro/radio-edit offsets while preventing wild chorus-skip aliasing!
+    const MAX_SEARCH_MS: i64 = 15_000;
     const COARSE_STEP_MS: i64 = 200;
 
-    let mut coarse: Vec<(i64, f32)> = Vec::with_capacity(260);
+    let mut coarse: Vec<(i64, f32)> = Vec::with_capacity(160);
     let mut cand = -MAX_SEARCH_MS;
     while cand <= MAX_SEARCH_MS {
-        if let Some(raw_sc) = score_offset(cand) {
-            // Very gentle tie-breaker only (never overrides real offsets!)
-            let tie_prior = (cand.abs() as f32 / MAX_SEARCH_MS as f32) * 0.012;
+        if let Some((raw_sc, _)) = score_offset(cand) {
+            // Mild distance prior around 0ms so noisy flat spectra never drift to distant offsets
+            let tie_prior = (cand.abs() as f32 / MAX_SEARCH_MS as f32) * 0.032;
             coarse.push((cand, raw_sc - tie_prior));
         }
         cand += COARSE_STEP_MS;
@@ -818,52 +1018,98 @@ pub fn estimate_lyric_offset_detailed(
         });
     }
 
-    // Collect top 5 distinct coarse peaks separated by >= 600ms
+    // Collect top 6 distinct coarse peaks separated by >= 600ms
     let mut sorted_coarse = coarse.clone();
     sorted_coarse.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-    let mut top_peaks: Vec<i64> = Vec::with_capacity(6);
+    let mut top_peaks: Vec<i64> = Vec::with_capacity(7);
     top_peaks.push(0);
     for (off, _) in &sorted_coarse {
         if top_peaks.iter().all(|p| (p - off).abs() >= 600) {
             top_peaks.push(*off);
-            if top_peaks.len() >= 6 {
+            if top_peaks.len() >= 7 {
                 break;
             }
         }
     }
 
     // Stage 2: Fine 50ms refinement around top peaks & 0ms
-    let zero_score = score_offset(0).unwrap_or(-2.0);
+    let (zero_score, zero_r) = score_offset(0).unwrap_or((-2.0, 0.0));
     let mut best_offset: i64 = 0;
     let mut best_score: f32 = zero_score;
+    let mut best_pearson_r: f32 = zero_r;
 
     for center in top_peaks {
         let lo = (center - 350).max(-MAX_SEARCH_MS);
         let hi = (center + 350).min(MAX_SEARCH_MS);
         let mut fine = lo;
         while fine <= hi {
-            if let Some(raw_sc) = score_offset(fine) {
-                let tie_prior = (fine.abs() as f32 / MAX_SEARCH_MS as f32) * 0.012;
+            if let Some((raw_sc, r)) = score_offset(fine) {
+                let tie_prior = (fine.abs() as f32 / MAX_SEARCH_MS as f32) * 0.032;
                 let sc = raw_sc - tie_prior;
                 if sc > best_score {
                     best_score = sc;
                     best_offset = fine;
+                    best_pearson_r = r;
                 }
             }
             fine += 50;
         }
     }
 
-    // Compute median coarse score to measure peak sharpness / acoustic confidence
+    // Measure peak uniqueness against competing distant peaks (>= 1400ms away) + median noise floor
     let median_score = sorted_coarse[sorted_coarse.len() / 2].1;
+    let second_distant_score = sorted_coarse
+        .iter()
+        .find(|(off, _)| (off - best_offset).abs() >= 1400)
+        .map(|(_, sc)| *sc)
+        .unwrap_or(median_score);
     let peak_margin = (best_score - median_score).max(0.0);
-    let confidence = ((peak_margin * 1.45) + (best_score.max(0.0) * 0.45)).clamp(0.0, 1.0);
+    let uniqueness_margin = (best_score - second_distant_score).max(0.0);
 
-    // Only snap to 0 if the detected shift is negligible (<= 100ms) or indistinguishable from 0ms
-    if best_offset != 0 && (best_offset.abs() <= 100 || (best_score - zero_score) < 0.014) {
+    // Stage 3: Split-half consistency gate (a real global lyric shift MUST agree across first & second half!)
+    let mut half_consistent = true;
+    if best_offset != 0 && phrases.len() >= 6 {
+        let mid_p = phrases.len() / 2;
+        let mid_f = ((phrases[mid_p].start_ms.max(0) as usize) / HOP_MS)
+            .clamp(40, tpl_frames.saturating_sub(40));
+        let h1_best = score_offset_range(best_offset, 0, mid_f, 0, mid_p, false);
+        let h2_best = score_offset_range(best_offset, mid_f, tpl_frames, mid_p, phrases.len(), false);
+        let h1_zero = score_offset_range(0, 0, mid_f, 0, mid_p, false);
+        let h2_zero = score_offset_range(0, mid_f, tpl_frames, mid_p, phrases.len(), false);
+
+        match (h1_best, h2_best) {
+            (Some((b1, r1)), Some((b2, r2))) => {
+                let z1 = h1_zero.map(|v| v.0).unwrap_or(0.0);
+                let z2 = h2_zero.map(|v| v.0).unwrap_or(0.0);
+                // Both halves must maintain positive vocal correlation and neither half may degrade vs 0ms
+                if b1 < 0.10 || b2 < 0.10 || r1 < 0.14 || r2 < 0.14 || (b1 < z1 - 0.03) || (b2 < z2 - 0.03) {
+                    half_consistent = false;
+                }
+            }
+            _ => {
+                // If shifting drops either half's lyrics out of the track, reject the bogus shift!
+                half_consistent = false;
+            }
+        }
+    }
+
+    let raw_confidence = ((peak_margin * 1.10) + (uniqueness_margin * 1.35) + (best_pearson_r.max(0.0) * 0.42)).clamp(0.0, 1.0);
+
+    // Strict anti-false-positive gate: refuse to jump away from 0ms on periodic EDM/synth ambiguity or weak noise
+    let beats_zero_cleanly = (best_score - zero_score) >= 0.06;
+    let is_unique_peak = uniqueness_margin >= 0.045;
+    let is_positive_match = best_score >= 0.16 && best_pearson_r >= 0.24;
+
+    if best_offset != 0
+        && (best_offset.abs() <= 120
+            || !beats_zero_cleanly
+            || !is_unique_peak
+            || !is_positive_match
+            || !half_consistent)
+    {
         return Ok(LyricAlignEstimate {
             offset_ms: 0,
-            confidence,
+            confidence: (raw_confidence * 0.55).min(0.28),
         });
     }
 
@@ -871,15 +1117,15 @@ pub fn estimate_lyric_offset_detailed(
     let snapped = ((best_offset as f32 / 50.0).round() as i64) * 50;
     Ok(LyricAlignEstimate {
         offset_ms: snapped.clamp(-MAX_SEARCH_MS, MAX_SEARCH_MS),
-        confidence,
+        confidence: raw_confidence,
     })
 }
 
-/// Convenience wrapper for automatic background alignment after downloading online lyrics.
-/// Only adopts non-zero offsets automatically when acoustic confidence is clearly solid.
+/// Convenience wrapper for conservative automatic alignment.
+/// Only adopts non-zero offsets when acoustic confidence is unmistakably high.
 pub fn estimate_lyric_offset_ms(path: &Path, lyrics: &[LyricLine]) -> Option<i64> {
     let est = estimate_lyric_offset_detailed(path, lyrics).ok()?;
-    if est.confidence >= 0.32 {
+    if est.confidence >= 0.58 {
         Some(est.offset_ms)
     } else {
         Some(0)

@@ -11,15 +11,17 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use qrcode::render::svg;
 use qrcode::QrCode;
+use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio_util::io::ReaderStream;
 use tower_http::cors::CorsLayer;
 
 use crate::library::LibraryStore;
-use crate::models::{SyncManifest, SyncStatus, TrackSyncPatch};
+use crate::models::{LanPullProgress, LanPullResult, SyncManifest, SyncStatus, TrackSyncPatch};
 
 pub type SyncEventCallback = Arc<dyn Fn() + Send + Sync>;
+pub type SyncProgressCallback = Arc<dyn Fn(LanPullProgress) + Send + Sync>;
 
 struct SyncAppState {
     library: Arc<LibraryStore>,
@@ -165,6 +167,7 @@ async fn stream_track_audio(
         return (StatusCode::NOT_FOUND, "Audio file missing").into_response();
     };
 
+    let file_len = file.metadata().await.ok().map(|m| m.len());
     state.transferred.fetch_add(1, Ordering::Relaxed);
     let stream = ReaderStream::new(file);
     let body = Body::from_stream(stream);
@@ -177,13 +180,17 @@ async fn stream_track_audio(
         _ => "application/octet-stream",
     };
 
-    Response::builder()
+    let mut builder = Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, mime)
         .header(
             header::CONTENT_DISPOSITION,
             format!("inline; filename=\"{}\"", track.file_name.replace('"', "")),
-        )
+        );
+    if let Some(len) = file_len {
+        builder = builder.header(header::CONTENT_LENGTH, len.to_string());
+    }
+    builder
         .body(body)
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
@@ -222,7 +229,12 @@ async fn upload_track_from_mobile(
             .chars()
             .filter(|c| !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
             .collect();
-        let dest = state.library.synced_audio_dir().join(&safe_name);
+        let dest = unique_sync_dest(
+            &state.library.synced_audio_dir(),
+            &safe_name,
+            "mp3",
+            &uuid::Uuid::new_v4().to_string(),
+        );
         let bytes = field
             .bytes()
             .await
@@ -275,12 +287,189 @@ fn detect_lan_ip() -> String {
     "127.0.0.1".to_string()
 }
 
+fn normalize_audio_ext(raw_ext: &str) -> &'static str {
+    match raw_ext.trim().trim_start_matches('.').to_lowercase().as_str() {
+        "flac" => "flac",
+        "wav" => "wav",
+        "m4a" => "m4a",
+        "aac" => "aac",
+        "ogg" => "ogg",
+        "opus" => "opus",
+        _ => "mp3",
+    }
+}
+
+/// Builds a collision-free destination path inside `dir` while ALWAYS preserving a valid audio extension
+/// so `library.import_paths` never skips or overwrites distinct tracks sharing a base filename.
+fn unique_sync_dest(dir: &std::path::Path, raw_name: &str, fallback_fmt: &str, remote_id: &str) -> PathBuf {
+    let cleaned: String = raw_name
+        .chars()
+        .filter(|c| !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+        .collect();
+    let trimmed = cleaned.trim();
+    let (stem, ext) = if let Some(dot) = trimmed.rfind('.') {
+        let s = trimmed[..dot].trim();
+        let e = trimmed[dot + 1..].trim();
+        let valid_ext = matches!(
+            e.to_lowercase().as_str(),
+            "mp3" | "flac" | "wav" | "m4a" | "aac" | "ogg" | "opus"
+        );
+        if valid_ext && !s.is_empty() {
+            (s.to_string(), e.to_lowercase())
+        } else {
+            (
+                if trimmed.is_empty() {
+                    format!("sync_{}", &remote_id.chars().take(8).collect::<String>())
+                } else {
+                    trimmed.to_string()
+                },
+                normalize_audio_ext(fallback_fmt).to_string(),
+            )
+        }
+    } else {
+        (
+            if trimmed.is_empty() {
+                format!("sync_{}", &remote_id.chars().take(8).collect::<String>())
+            } else {
+                trimmed.to_string()
+            },
+            normalize_audio_ext(fallback_fmt).to_string(),
+        )
+    };
+
+    let candidate = dir.join(format!("{}.{}", stem, ext));
+    if !candidate.exists() {
+        return candidate;
+    }
+    let short_id: String = remote_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(8)
+        .collect();
+    let tagged = dir.join(format!("{}_{}.{}", stem, short_id, ext));
+    if !tagged.exists() {
+        return tagged;
+    }
+    dir.join(format!(
+        "{}_{}.{}",
+        stem,
+        &uuid::Uuid::new_v4().to_string()[..8],
+        ext
+    ))
+}
+
+async fn download_audio_streaming_with_retry(
+    client: &reqwest::Client,
+    url: &str,
+    dest: &std::path::Path,
+) -> Result<u64, String> {
+    let part_path = dest.with_extension(format!(
+        "{}.part",
+        dest.extension().and_then(|e| e.to_str()).unwrap_or("tmp")
+    ));
+    let mut last_err = String::new();
+
+    for attempt in 0..3u32 {
+        if attempt > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(450 * attempt as u64)).await;
+        }
+        let _ = tokio::fs::remove_file(&part_path).await;
+
+        let resp_res = client.get(url).send().await;
+        let mut resp = match resp_res {
+            Ok(r) if r.status().is_success() => r,
+            Ok(r) => {
+                last_err = format!("HTTP {}", r.status());
+                continue;
+            }
+            Err(e) => {
+                last_err = format!("连接中断: {}", e);
+                continue;
+            }
+        };
+
+        let expected_len = resp.content_length();
+        let mut file = match tokio::fs::File::create(&part_path).await {
+            Ok(f) => f,
+            Err(e) => {
+                last_err = format!("创建本地文件失败: {}", e);
+                continue;
+            }
+        };
+
+        let mut written: u64 = 0;
+        let mut chunk_ok = true;
+        loop {
+            match resp.chunk().await {
+                Ok(Some(chunk)) => {
+                    if let Err(e) = file.write_all(&chunk).await {
+                        last_err = format!("写入存储失败: {}", e);
+                        chunk_ok = false;
+                        break;
+                    }
+                    written += chunk.len() as u64;
+                }
+                Ok(None) => break,
+                Err(e) => {
+                    last_err = format!("传输中断: {}", e);
+                    chunk_ok = false;
+                    break;
+                }
+            }
+        }
+
+        if !chunk_ok {
+            let _ = tokio::fs::remove_file(&part_path).await;
+            continue;
+        }
+        if let Err(e) = file.flush().await {
+            last_err = format!("落盘失败: {}", e);
+            let _ = tokio::fs::remove_file(&part_path).await;
+            continue;
+        }
+        drop(file);
+
+        if written == 0 {
+            last_err = "空音频文件".to_string();
+            let _ = tokio::fs::remove_file(&part_path).await;
+            continue;
+        }
+        if let Some(exp) = expected_len {
+            if exp > 0 && written < exp {
+                last_err = format!("文件传输不完整 ({}/{})", written, exp);
+                let _ = tokio::fs::remove_file(&part_path).await;
+                continue;
+            }
+        }
+
+        if let Err(e) = tokio::fs::rename(&part_path, dest).await {
+            // Fallback copy+remove across storage mounts if needed
+            if tokio::fs::copy(&part_path, dest).await.is_ok() {
+                let _ = tokio::fs::remove_file(&part_path).await;
+            } else {
+                last_err = format!("保存文件失败: {}", e);
+                let _ = tokio::fs::remove_file(&part_path).await;
+                continue;
+            }
+        }
+        return Ok(written);
+    }
+
+    Err(last_err)
+}
+
 /// Pulls missing tracks, covers, lyrics, and palette overrides from another 乐棱 LAN Sync host
 /// (e.g. Android pulling from Windows desktop over the same Wi-Fi).
-pub async fn pull_from_lan_peer(library: Arc<LibraryStore>, raw_url: &str) -> Result<u32, String> {
+/// Streams files directly to disk with automatic retries, byte-completeness checks, collision-safe naming,
+/// and real-time progress reporting so zero tracks vanish silently.
+pub async fn pull_from_lan_peer(
+    library: Arc<LibraryStore>,
+    raw_url: &str,
+    on_progress: Option<SyncProgressCallback>,
+) -> Result<LanPullResult, String> {
     let trimmed = raw_url.trim().trim_end_matches('/');
     if trimmed.is_empty() {
-        return Err("请输入电脑端局域网地址".to_string());
+        return Err("请输入电脑端局域网地址或扫描二维码".to_string());
     }
     let base = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
         trimmed.to_string()
@@ -288,9 +477,10 @@ pub async fn pull_from_lan_peer(library: Arc<LibraryStore>, raw_url: &str) -> Re
         format!("http://{}", trimmed)
     };
 
+    // Use generous per-chunk read_timeout rather than a short global timeout so large FLAC/WAV files never abort!
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(60))
-        .connect_timeout(std::time::Duration::from_secs(6))
+        .connect_timeout(std::time::Duration::from_secs(8))
+        .read_timeout(std::time::Duration::from_secs(30))
         .build()
         .map_err(|e| format!("初始化同步客户端失败：{}", e))?;
 
@@ -299,7 +489,7 @@ pub async fn pull_from_lan_peer(library: Arc<LibraryStore>, raw_url: &str) -> Re
         .get(&manifest_url)
         .send()
         .await
-        .map_err(|e| format!("无法连接到 {}：{}", base, e))?
+        .map_err(|e| format!("无法连接到 {}（请确认处于同一 Wi-Fi 且电脑已开启互传）：{}", base, e))?
         .error_for_status()
         .map_err(|e| format!("同步主机返回错误：{}", e))?
         .json()
@@ -307,55 +497,69 @@ pub async fn pull_from_lan_peer(library: Arc<LibraryStore>, raw_url: &str) -> Re
         .map_err(|e| format!("解析同步清单失败：{}", e))?;
 
     let local_snap = library.snapshot();
-    let existing_keys: std::collections::HashSet<String> = local_snap
+    // Deduplicate accurately using (normalized title, artist, 2s duration bucket) AND (filename, 2s duration bucket)
+    // so distinct tracks with missing/generic tags or same filename in different folders are NEVER falsely dropped!
+    let mut existing_sig: std::collections::HashSet<String> = local_snap
         .tracks
         .iter()
-        .map(|t| format!("{}::{}", t.title.to_lowercase(), t.artist.to_lowercase()))
+        .map(|t| {
+            format!(
+                "{}::{}::{}",
+                t.title.trim().to_lowercase(),
+                t.artist.trim().to_lowercase(),
+                t.duration_ms / 2500
+            )
+        })
         .collect();
-    let existing_files: std::collections::HashSet<String> = local_snap
+    let mut existing_file_sig: std::collections::HashSet<String> = local_snap
         .tracks
         .iter()
-        .map(|t| t.file_name.to_lowercase())
+        .map(|t| format!("{}::{}", t.file_name.trim().to_lowercase(), t.duration_ms / 2500))
         .collect();
 
+    let total_remote = manifest.tracks.len() as u32;
     let mut imported_count = 0u32;
+    let mut skipped_count = 0u32;
+    let mut failed_count = 0u32;
+    let mut failed_titles: Vec<String> = Vec::new();
+    let sync_dir = library.synced_audio_dir();
 
-    for remote in manifest.tracks {
-        let key = format!(
-            "{}::{}",
-            remote.title.to_lowercase(),
-            remote.artist.to_lowercase()
+    for (idx, remote) in manifest.tracks.into_iter().enumerate() {
+        let sig = format!(
+            "{}::{}::{}",
+            remote.title.trim().to_lowercase(),
+            remote.artist.trim().to_lowercase(),
+            remote.duration_ms / 2500
         );
-        if existing_keys.contains(&key) || existing_files.contains(&remote.file_name.to_lowercase()) {
+        let file_sig = format!(
+            "{}::{}",
+            remote.file_name.trim().to_lowercase(),
+            remote.duration_ms / 2500
+        );
+
+        if let Some(cb) = &on_progress {
+            cb(LanPullProgress {
+                current: (idx + 1) as u32,
+                total: total_remote,
+                imported: imported_count,
+                skipped: skipped_count,
+                failed: failed_count,
+                current_title: remote.title.clone(),
+            });
+        }
+
+        if existing_sig.contains(&sig) || existing_file_sig.contains(&file_sig) {
+            skipped_count += 1;
             continue;
         }
 
         let audio_url = format!("{}/api/tracks/{}/audio", base, remote.id);
-        let Ok(resp) = client.get(&audio_url).send().await else {
-            continue;
-        };
-        if !resp.status().is_success() {
-            continue;
-        }
-        let Ok(bytes) = resp.bytes().await else {
-            continue;
-        };
-        if bytes.is_empty() {
-            continue;
-        }
+        let dest = unique_sync_dest(&sync_dir, &remote.file_name, &remote.format, &remote.id);
 
-        let safe_name: String = remote
-            .file_name
-            .chars()
-            .filter(|c| !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
-            .collect();
-        let file_name = if safe_name.is_empty() {
-            format!("sync_{}.mp3", uuid::Uuid::new_v4())
-        } else {
-            safe_name
-        };
-        let dest = library.synced_audio_dir().join(&file_name);
-        if tokio::fs::write(&dest, &bytes).await.is_err() {
+        if let Err(err) = download_audio_streaming_with_retry(&client, &audio_url, &dest).await {
+            tracing::warn!("LAN sync failed for '{}': {}", remote.title, err);
+            failed_count += 1;
+            failed_titles.push(remote.title);
             continue;
         }
 
@@ -367,7 +571,21 @@ pub async fn pull_from_lan_peer(library: Arc<LibraryStore>, raw_url: &str) -> Re
 
         if let Some(new_track) = added.first() {
             imported_count += 1;
-            // Sync lyrics, cover, and custom palette from remote track if local scan missed them
+            existing_sig.insert(sig);
+            existing_file_sig.insert(file_sig);
+
+            // Preserve curated title/artist/album from peer if local file tags were missing
+            if (new_track.artist == "未知艺术家" && remote.artist != "未知艺术家")
+                || (new_track.title != remote.title && !remote.title.trim().is_empty())
+            {
+                let _ = library.update_track_info(
+                    &new_track.id,
+                    Some(remote.title.clone()),
+                    Some(remote.artist.clone()),
+                    Some(remote.album.clone()),
+                );
+            }
+
             if new_track.lyrics.is_empty() && !remote.lyrics.is_empty() {
                 let _ = library.set_track_lyrics(&new_track.id, remote.lyrics);
                 if remote.lyric_offset_ms != 0 {
@@ -394,6 +612,12 @@ pub async fn pull_from_lan_peer(library: Arc<LibraryStore>, raw_url: &str) -> Re
             if remote.favorite && !new_track.favorite {
                 let _ = library.toggle_favorite(&new_track.id);
             }
+        } else {
+            // File downloaded but Symphonia/lofty rejected or skipped it
+            tracing::warn!("LAN sync downloaded '{}' but library import skipped it", remote.title);
+            let _ = tokio::fs::remove_file(&dest).await;
+            failed_count += 1;
+            failed_titles.push(remote.title);
         }
     }
 
@@ -417,7 +641,13 @@ pub async fn pull_from_lan_peer(library: Arc<LibraryStore>, raw_url: &str) -> Re
             .await;
     }
 
-    Ok(imported_count)
+    Ok(LanPullResult {
+        total_remote,
+        imported: imported_count,
+        skipped: skipped_count,
+        failed: failed_count,
+        failed_titles,
+    })
 }
 
 const MOBILE_RECEIVER_HTML: &str = r#"<!doctype html>
