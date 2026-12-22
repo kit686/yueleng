@@ -4332,23 +4332,39 @@ body.lume-halo-body,
   padding: 18px 8px;
 }
 
-/* True 60fps Molten-Light Sweep: Pure incandescent white (sung) -> glowing accent wavefront -> crisp luminous ivory (unsung, never dim grey!) */
+/* True 60fps Molten-Light Sequential Sweep: Pure incandescent white (sung) -> glowing accent wavefront -> crisp luminous ivory (unsung).
+ * Sweeps strictly along reading order (Line 1 -> Line 2 -> Line 3) via per-token CSS calc(), driven by a single --line-sweep-num variable. */
 .dof-lyrics .lyric-line.active .lyric-text-sweep {
   display: inline-block;
-  background: linear-gradient(
+  background: none;
+  -webkit-background-clip: border-box;
+  background-clip: border-box;
+  -webkit-text-fill-color: initial;
+  filter:
+    drop-shadow(0 0 18px rgba(var(--accent-rgb), 0.56))
+    drop-shadow(0 3px 14px rgba(0, 0, 0, 0.78));
+}
+
+.dof-lyrics .lyric-line.active .lyric-sweep-tok {
+  display: inline-block;
+  vertical-align: baseline;
+  padding: 0.09em 0;
+  margin: -0.09em 0;
+  --tok-p: calc((var(--line-sweep-num, 24) - var(--tok-start, 0)) / var(--tok-len, 100) * 100%);
+  --tok-trail: calc(5.5 / var(--tok-len, 100) * 100%);
+  --tok-ahead: calc(11 / var(--tok-len, 100) * 100%);
+  --tok-tail: calc(4 / var(--tok-len, 100) * 100%);
+  background-image: linear-gradient(
     90deg,
-    #ffffff 0%,
-    #fffdf7 calc(var(--line-sweep, 24%) - 5%),
-    rgb(var(--accent-rgb)) var(--line-sweep, 24%),
-    rgba(255, 252, 246, 0.74) calc(var(--line-sweep, 24%) + 12%),
-    rgba(248, 244, 236, 0.64) 100%
+    #ffffff calc(var(--tok-p) - var(--tok-trail) - 0.1%),
+    #fffdf7 calc(var(--tok-p) - var(--tok-trail)),
+    rgb(var(--accent-rgb)) var(--tok-p),
+    rgba(255, 252, 246, 0.74) calc(var(--tok-p) + var(--tok-ahead)),
+    rgba(248, 244, 236, 0.64) calc(var(--tok-p) + var(--tok-ahead) + var(--tok-tail))
   );
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
-  filter:
-    drop-shadow(0 0 18px rgba(var(--accent-rgb), 0.56))
-    drop-shadow(0 3px 14px rgba(0, 0, 0, 0.78));
 }
 
 .dof-lyrics .lyric-line.active .lyric-translation {

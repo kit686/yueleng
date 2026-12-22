@@ -1,6 +1,90 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, type CSSProperties } from "react";
 import { Loader2, PenLine, RefreshCw, Search } from "lucide-react";
 import type { LyricLine } from "../types/lume";
+
+interface SweepToken {
+  text: string;
+  isSpace: boolean;
+  isBreak: boolean;
+  startPct: number;
+  lenPct: number;
+}
+
+const CJK_CHAR_RE = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]/;
+const CLOSING_PUNCT_RE = /^[，。！？、；：）》」』】…—·.,!?;:)\]'"”’]+$/;
+
+function charWeight(ch: string): number {
+  if (CJK_CHAR_RE.test(ch)) return 1.65;
+  if (CLOSING_PUNCT_RE.test(ch)) return 0.52;
+  return 1.0;
+}
+
+function tokenWeight(text: string): number {
+  let w = 0;
+  for (const ch of text) {
+    w += charWeight(ch);
+  }
+  return Math.max(0.6, w);
+}
+
+/**
+ * Splits an active lyric line into wrap-safe reading tokens with cumulative 0..100% offsets.
+ * Preserves native browser word-wrapping (Latin words stay intact, CJK wraps per character with
+ * closing punctuation attached, whitespace stays literal text nodes) while letting pure CSS
+ * sweep the molten-light wavefront strictly sequentially across Line 1 -> Line 2 -> Line 3.
+ */
+function tokenizeLyricLine(raw: string): SweepToken[] {
+  const rawPieces: Array<{ text: string; isSpace: boolean; isBreak: boolean; weight: number }> = [];
+  const segments = raw.split(/(\r?\n|[ \t]+)/);
+
+  for (const seg of segments) {
+    if (!seg) continue;
+    if (/^\r?\n$/.test(seg)) {
+      rawPieces.push({ text: "\n", isSpace: false, isBreak: true, weight: 0.45 });
+      continue;
+    }
+    if (/^[ \t]+$/.test(seg)) {
+      rawPieces.push({ text: seg, isSpace: true, isBreak: false, weight: 0.35 });
+      continue;
+    }
+
+    if (CJK_CHAR_RE.test(seg)) {
+      const chars = Array.from(seg);
+      for (let i = 0; i < chars.length; i++) {
+        let piece = chars[i];
+        // Keep trailing closing punctuation glued to preceding CJK char (Chinese line-break rule)
+        while (i + 1 < chars.length && CLOSING_PUNCT_RE.test(chars[i + 1])) {
+          piece += chars[i + 1];
+          i++;
+        }
+        rawPieces.push({ text: piece, isSpace: false, isBreak: false, weight: tokenWeight(piece) });
+      }
+    } else if (seg.length > 18) {
+      // Chunk extraordinarily long unbroken non-CJK tokens so narrow portrait screens never clip
+      for (let i = 0; i < seg.length; i += 8) {
+        const piece = seg.slice(i, i + 8);
+        rawPieces.push({ text: piece, isSpace: false, isBreak: false, weight: tokenWeight(piece) });
+      }
+    } else {
+      rawPieces.push({ text: seg, isSpace: false, isBreak: false, weight: tokenWeight(seg) });
+    }
+  }
+
+  const totalWeight = rawPieces.reduce((acc, p) => acc + p.weight, 0) || 1;
+  let cursor = 0;
+  return rawPieces.map((p) => {
+    const startPct = (cursor / totalWeight) * 100;
+    const lenPct = Math.max(1.2, (p.weight / totalWeight) * 100);
+    cursor += p.weight;
+    return {
+      text: p.text,
+      isSpace: p.isSpace,
+      isBreak: p.isBreak,
+      startPct,
+      lenPct,
+    };
+  });
+}
 
 interface LyricsStageProps {
   lyrics: LyricLine[];
@@ -106,11 +190,12 @@ export function LyricsStage({
       const anchor = clockAnchorRef.current;
       const elapsedSinceAnchor = isPlaying ? Math.min(450, Math.max(0, performance.now() - anchor.wallMs)) : 0;
       const livePos = anchor.posMs + elapsedSinceAnchor + offsetMs;
-      // Start at a crisp minimum 16% glow so the beginning of every line immediately pops!
+      // Smoothly drive both the sequential token wavefront (--line-sweep-num: 3..106) and baseline thread (3%..100%)
       const rawPct = (livePos + 160 - activeStartMs) / activeSpanMs;
-      const pct = Math.max(0.08, Math.min(1.0, rawPct));
-      node.style.setProperty("--line-sweep", `${(pct * 100).toFixed(2)}%`);
-      if (isPlaying && pct < 1.0) {
+      const pct = Math.max(0.03, Math.min(1.06, rawPct));
+      node.style.setProperty("--line-sweep", `${(Math.min(1.0, pct) * 100).toFixed(2)}%`);
+      node.style.setProperty("--line-sweep-num", (pct * 100).toFixed(2));
+      if (isPlaying && pct < 1.06) {
         raf = requestAnimationFrame(updateSweep);
       }
     };
@@ -121,6 +206,11 @@ export function LyricsStage({
       cancelAnimationFrame(raf);
     };
   }, [activeIdx, activeStartMs, activeSpanMs, offsetMs, isPlaying, positionMs]);
+
+  const activeTokens = useMemo(() => {
+    if (activeIdx < 0 || !lyrics[activeIdx]) return [];
+    return tokenizeLyricLine(lyrics[activeIdx].text);
+  }, [lyrics, activeIdx]);
 
   const showIntroInterlude =
     lyrics.length > 0 && activeIdx === -1 && lyrics[0].time_ms > 2600;
@@ -316,7 +406,30 @@ export function LyricsStage({
                 >
                   {isActive && <span className="lyric-prism-needle" aria-hidden="true" />}
                   <div className="lyric-line-inner">
-                    <div className="lyric-text-sweep">{line.text}</div>
+                    <div className="lyric-text-sweep">
+                      {isActive
+                        ? activeTokens.map((tok, tIdx) =>
+                            tok.isBreak ? (
+                              <br key={tIdx} />
+                            ) : tok.isSpace ? (
+                              tok.text
+                            ) : (
+                              <span
+                                key={tIdx}
+                                className="lyric-sweep-tok"
+                                style={
+                                  {
+                                    "--tok-start": tok.startPct.toFixed(3),
+                                    "--tok-len": tok.lenPct.toFixed(3),
+                                  } as CSSProperties
+                                }
+                              >
+                                {tok.text}
+                              </span>
+                            ),
+                          )
+                        : line.text}
+                    </div>
                     {line.translation && <div className="lyric-translation">{line.translation}</div>}
                     {isActive && (
                       <div className="lyric-active-thread" aria-hidden="true">
