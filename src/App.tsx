@@ -17,7 +17,6 @@ import { GlassControls } from "./components/GlassControls";
 import { LanSyncDrawer } from "./components/LanSyncDrawer";
 import { LibraryDrawer } from "./components/LibraryDrawer";
 import { LiquidTrackToast } from "./components/LiquidTrackToast";
-import { LiquidVinylDeck } from "./components/LiquidVinylDeck";
 import { LyricsStage } from "./components/LyricsStage";
 import { MetadataStudioModal } from "./components/MetadataStudioModal";
 import { NebulaParticles } from "./components/NebulaParticles";
@@ -55,6 +54,17 @@ function loadSavedSpace(): VisualSpaceId {
   return "prism";
 }
 
+function loadSavedShowLyrics(): boolean {
+  try {
+    const saved = window.localStorage.getItem("yueleng_show_lyrics");
+    if (saved === "1") return true;
+    if (saved === "0") return false;
+  } catch {
+    // ignore storage restriction
+  }
+  return loadSavedSpace() === "monolith";
+}
+
 export function App() {
   const [tracks, setTracks] = useState<Track[]>([]);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
@@ -77,7 +87,13 @@ export function App() {
   const [visualSpace, setVisualSpace] = useState<VisualSpaceId>(loadSavedSpace);
   const [zenMode, setZenMode] = useState(false);
   const [activeDrawer, setActiveDrawer] = useState<DrawerKind>("none");
-  const [showLyrics, setShowLyrics] = useState(() => loadSavedSpace() === "monolith");
+  const [showLyrics, setShowLyrics] = useState<boolean>(loadSavedShowLyrics);
+  const [vinylScrubPct, setVinylScrubPct] = useState<number | null>(null);
+  const vinylDragRef = useRef<{ startX: number; dragging: boolean; moved: boolean }>({
+    startX: 0,
+    dragging: false,
+    moved: false,
+  });
   const [showMoodPopover, setShowMoodPopover] = useState(false);
   const [coverUrl, setCoverUrl] = useState<string | null>(null);
   const compassRef = useRef<HTMLElement | null>(null);
@@ -153,13 +169,21 @@ export function App() {
     }, ms);
   }, []);
 
+  const toggleLyrics = useCallback(() => {
+    setShowLyrics((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("yueleng_show_lyrics", next ? "1" : "0");
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
   const switchSpace = useCallback((next: VisualSpaceId) => {
     setVisualSpace(next);
     setShowMoodPopover(false);
-    // Entering 长虹诗幕 defaults to cinema lyrics so the bottom lyrics toggle button reflects true state
-    if (next === "monolith") {
-      setShowLyrics(true);
-    }
     try {
       window.localStorage.setItem("yueleng_visual_space", next);
     } catch {
@@ -491,7 +515,7 @@ export function App() {
       } else if (e.key === "f" || e.key === "F") {
         setZenMode((v) => !v);
       } else if (e.key === "l" || e.key === "L") {
-        setShowLyrics((v) => !v);
+        toggleLyrics();
       } else if (e.code === "ArrowRight" && e.altKey) {
         api.nextTrack();
       } else if (e.code === "ArrowLeft" && e.altKey) {
@@ -504,7 +528,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [studioTarget, activeDrawer, zenMode, switchSpace]);
+  }, [studioTarget, activeDrawer, zenMode, switchSpace, toggleLyrics]);
 
   useEffect(() => {
     if (activeDrawer !== "sync" || !syncStatus.running) return;
@@ -838,8 +862,12 @@ export function App() {
       {/* Main Stage: Each of the 4 Spaces has its own bespoke architectural choreography */}
       <main className={`lume-stage ${zenMode ? "zen-stage" : ""}`}>
         {!currentTrack ? (
-          <div className={`empty-gallery ${visualSpace === "prism" ? "empty-over-crystal" : ""}`}>
-            {visualSpace !== "prism" && (
+          <div
+            className={`empty-gallery ${
+              visualSpace === "prism" || visualSpace === "vinyl" ? "empty-over-crystal" : ""
+            }`}
+          >
+            {visualSpace !== "prism" && visualSpace !== "vinyl" && (
               <div className="empty-prism-sculpture" aria-hidden="true">
                 <div className="empty-prism-diamond" />
                 <div className="empty-prism-ring" />
@@ -859,23 +887,10 @@ export function App() {
             </div>
           </div>
         ) : zenMode ? (
-          /* ZEN CINEMA MODE: Pure unobstructed 3D optical spectacle (+ optional subtle bottom caption) */
+          /* ZEN CINEMA MODE: Respects Lyrics ON/OFF across ALL 4 Spaces! */
           <div className="zen-cinema-overlay">
-            {visualSpace === "vinyl" && (
-              <LiquidVinylDeck
-                track={currentTrack}
-                coverUrl={coverUrl}
-                telemetryRef={telemetryRef}
-                isPlaying={playback.is_playing}
-                positionMs={positionMs}
-                durationMs={durationMs}
-                bassPulse={bands.bass}
-                onSeek={(ms) => api.seekTo(ms)}
-                onTogglePlay={() => api.togglePlayPause()}
-              />
-            )}
-            {visualSpace === "monolith" && currentTrack.lyrics.length > 0 && (
-              <div className="monolith-cinema-wrap">
+            {showLyrics && currentTrack.lyrics.length > 0 && (
+              <div className="monolith-cinema-wrap zen-lyrics-cinema">
                 <LyricsStage
                   lyrics={currentTrack.lyrics}
                   positionMs={positionMs}
@@ -942,21 +957,64 @@ export function App() {
             <div className="prism-hero-right" aria-hidden="true" />
           </div>
         ) : visualSpace === "vinyl" ? (
-          /* SPACE 2 · LIQUID VINYL: Left interactive translucent optical vinyl + laser tonearm, Right placard or lyrics */
+          /* SPACE 2 · LIQUID VINYL 7.0: Full-Screen Native WebGL2 3D Liquid Obsidian Vinyl + Transparent Tactile Interaction Zone */
           <div className="editorial-stage space-stage-enter">
             <div className="stage-left">
-              <LiquidVinylDeck
-                track={currentTrack}
-                coverUrl={coverUrl}
-                telemetryRef={telemetryRef}
-                isPlaying={playback.is_playing}
-                positionMs={positionMs}
-                durationMs={durationMs}
-                bassPulse={bands.bass}
-                onSeek={(ms) => api.seekTo(ms)}
-                onTogglePlay={() => api.togglePlayPause()}
-                onOpenStudio={() => setStudioTarget({ trackId: currentTrack.id, tab: "match" })}
-              />
+              <div
+                className="vinyl-3d-stage-zone"
+                title="点击播放 / 暂停 · 左右拖拽可激光落针定位进度"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  vinylDragRef.current = { startX: e.clientX, dragging: true, moved: false };
+                  e.currentTarget.setPointerCapture?.(e.pointerId);
+                }}
+                onPointerMove={(e) => {
+                  if (!vinylDragRef.current.dragging) return;
+                  const effDur = durationMs || currentTrack.duration_ms || 0;
+                  if (effDur <= 0) return;
+                  if (Math.abs(e.clientX - vinylDragRef.current.startX) > 6) {
+                    vinylDragRef.current.moved = true;
+                  }
+                  if (vinylDragRef.current.moved) {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const r = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(rect.width, 1)));
+                    setVinylScrubPct(Math.round(r * 100));
+                    api.seekTo(r * effDur);
+                  }
+                }}
+                onPointerUp={(e) => {
+                  e.stopPropagation();
+                  const wasMoved = vinylDragRef.current.moved;
+                  vinylDragRef.current.dragging = false;
+                  vinylDragRef.current.moved = false;
+                  setVinylScrubPct(null);
+                  e.currentTarget.releasePointerCapture?.(e.pointerId);
+                  if (!wasMoved) {
+                    prismEngineRef.current?.triggerRipple(e.clientX, e.clientY);
+                    api.togglePlayPause();
+                  }
+                }}
+                onPointerCancel={() => {
+                  vinylDragRef.current.dragging = false;
+                  vinylDragRef.current.moved = false;
+                  setVinylScrubPct(null);
+                }}
+              >
+                {vinylScrubPct !== null && (
+                  <div className="vinyl-groove-hint">落针定位 · {vinylScrubPct}%</div>
+                )}
+                <button
+                  className="vinyl-curate-btn"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setStudioTarget({ trackId: currentTrack.id, tab: "match" });
+                  }}
+                >
+                  <PenLine size={11.5} strokeWidth={1.65} />
+                  <span>封面与歌词</span>
+                </button>
+              </div>
             </div>
             <div className="stage-right">
               {showLyrics ? (
@@ -1126,7 +1184,7 @@ export function App() {
         telemetryRef={telemetryRef}
         showLyrics={showLyrics}
         zenMode={zenMode}
-        onToggleLyrics={() => setShowLyrics((v) => !v)}
+        onToggleLyrics={toggleLyrics}
         onToggleZen={() => setZenMode((v) => !v)}
         onToggleFavorite={() => currentTrack && api.toggleFavorite(currentTrack.id)}
         onTogglePlay={() => api.togglePlayPause()}
