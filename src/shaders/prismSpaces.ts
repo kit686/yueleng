@@ -544,104 +544,104 @@ void main() {
   float heroX = mix(0.62, 0.0, u_centerMix);
   vec2 heroScreen = vec2(mix(0.26 * aspect, 0.0, u_centerMix), 0.02);
 
-  // 1. Deep Obsidian Darkroom × Full-Resolution Fluid Album Cover Backdrop (with radial subwoofer zoom-pulse!)
+  // 1. Deep Obsidian Darkroom × Full-Resolution Fluid Album Cover Backdrop (with poised radial breath)
   vec2 heroUv = vec2(mix(0.76, 0.5, u_centerMix), 0.52);
-  vec2 pulsedUv = (uv - heroUv) * (1.0 - beatKick * 0.038 - subThump * 0.018) + heroUv;
-  float nBg = fbm(p * 1.15 + vec2(t * 0.18 + rhythmPhase * 0.12, -t * 0.14));
+  vec2 pulsedUv = (uv - heroUv) * (1.0 - beatKick * 0.015 - subThump * 0.008) + heroUv;
+  float nBg = fbm(p * 1.15 + vec2(t * 0.18 + rhythmPhase * 0.06, -t * 0.14));
   vec3 bg = mix(vec3(0.012, 0.014, 0.024), pri * 0.74, 0.76);
-  bg = mix(bg, sec * (0.28 + u_bloom * 0.14 + beatKick * 0.12), smoothstep(0.25, 0.92, nBg) * 0.44);
+  bg = mix(bg, sec * (0.28 + u_bloom * 0.14 + beatKick * 0.055), smoothstep(0.25, 0.92, nBg) * 0.44);
 
   if (u_hasCover > 0.5) {
-    vec3 covBg = sampleFluidCoverMesh(pulsedUv, u_time * 0.34 + rhythmPhase * 0.18);
-    bg = mix(bg, covBg * (0.28 + subThump * 0.08), 0.44);
+    vec3 covBg = sampleFluidCoverMesh(pulsedUv, u_time * 0.34 + rhythmPhase * 0.09);
+    bg = mix(bg, covBg * (0.28 + subThump * 0.045), 0.44);
   }
 
-  // Real physical optical caustics & spectral prism beams surging boldly with kicks & snares!
+  // Real physical optical caustics & spectral prism beams breathing gracefully with kicks & snares
   vec2 rayD = p - heroScreen;
   float rayAng = atan(rayD.y, rayD.x);
   float rayDist = length(rayD);
-  float caust = opticalCaustics(p * 1.68 + (u_mouse - 0.5) * 0.18, u_time * 0.46 + rhythmPhase * 0.35);
-  float caustMask = exp(-rayDist * rayDist * (1.15 - beatKick * 0.30));
-  bg += mix(sec, acc, 0.52) * caust * caustMask * (0.075 + subThump * 0.14 + beatKick * 0.22);
+  float caust = opticalCaustics(p * 1.68 + (u_mouse - 0.5) * 0.18, u_time * 0.44 + rhythmPhase * 0.18);
+  float caustMask = exp(-rayDist * rayDist * (1.18 - beatKick * 0.14));
+  bg += mix(sec, acc, 0.52) * caust * caustMask * (0.075 + subThump * 0.075 + beatKick * 0.105);
 
-  // Beat-triggered expanding prismatic acoustic pressure ring radiating outward from the crystal!
-  float shockR = 0.28 + (1.0 - clamp(beatKick, 0.0, 1.0)) * 0.72;
-  float shockEnv = smoothstep(0.06, 0.28, beatKick) * exp(-rayDist * 1.35);
-  float sR = exp(-pow((rayDist - (shockR + 0.018)) * 24.0, 2.0));
-  float sG = exp(-pow((rayDist -  shockR         ) * 28.0, 2.0));
-  float sB = exp(-pow((rayDist - (shockR - 0.018)) * 24.0, 2.0));
-  bg += vec3(sR, sG, sB) * mix(acc, vec3(1.12, 1.10, 1.08), 0.40) * shockEnv * 0.38;
+  // Subtle beat-triggered prismatic acoustic pressure ring radiating outward from the crystal
+  float shockR = 0.28 + (1.0 - clamp(beatKick, 0.0, 1.0)) * 0.62;
+  float shockEnv = smoothstep(0.08, 0.32, beatKick) * exp(-rayDist * 1.60);
+  float sR = exp(-pow((rayDist - (shockR + 0.014)) * 26.0, 2.0));
+  float sG = exp(-pow((rayDist -  shockR         ) * 30.0, 2.0));
+  float sB = exp(-pow((rayDist - (shockR - 0.014)) * 26.0, 2.0));
+  bg += vec3(sR, sG, sB) * mix(acc, vec3(1.10, 1.08, 1.06), 0.38) * shockEnv * 0.17;
 
-  // Dispersed spectral light rays fanning out from crystal facets (whip & flare on snares and kicks!)
-  float fanPhase = rayAng * 5.0 + t * 0.36 + rhythmPhase * 0.45;
-  float fanR = pow(max(0.0, sin(fanPhase + 0.09 + beatKick * 0.08) * 0.5 + 0.5), 5.5);
-  float fanG = pow(max(0.0, sin(fanPhase                         ) * 0.5 + 0.5), 5.5);
-  float fanB = pow(max(0.0, sin(fanPhase - 0.09 - beatKick * 0.08) * 0.5 + 0.5), 5.5);
-  float fanMask = exp(-rayDist * (2.05 - beatKick * 0.45)) * smoothstep(0.12, 0.40, rayDist);
-  vec3 spectralFan = mix(mix(sec, acc, 0.5), vec3(fanR, fanG, fanB), 0.52) * vec3(fanR, fanG, fanB);
-  bg += spectralFan * fanMask * (0.10 + u_bloom * 0.12 + beatKick * 0.26 + snareSnap * 0.16);
+  // Dispersed spectral light rays fanning out from crystal facets
+  float fanPhase = rayAng * 5.0 + t * 0.34 + rhythmPhase * 0.22;
+  float fanR = pow(max(0.0, sin(fanPhase + 0.08 + beatKick * 0.035) * 0.5 + 0.5), 5.8);
+  float fanG = pow(max(0.0, sin(fanPhase                          ) * 0.5 + 0.5), 5.8);
+  float fanB = pow(max(0.0, sin(fanPhase - 0.08 - beatKick * 0.035) * 0.5 + 0.5), 5.8);
+  float fanMask = exp(-rayDist * (2.10 - beatKick * 0.22)) * smoothstep(0.12, 0.40, rayDist);
+  vec3 spectralFan = mix(mix(sec, acc, 0.5), vec3(fanR, fanG, fanB), 0.50) * vec3(fanR, fanG, fanB);
+  bg += spectralFan * fanMask * (0.095 + u_bloom * 0.10 + beatKick * 0.12 + snareSnap * 0.075);
 
   // Gentle velvet reading pocket on the left editorial side so lyrics stay effortlessly legible
   float leftPocket = (1.0 - u_centerMix) * exp(-pow((uv.x - 0.28) * 2.1, 2.0)) * exp(-pow((uv.y - 0.52) * 1.6, 2.0));
   bg *= mix(1.0, 0.72, leftPocket);
-  bg = governColor(bg, 0.28 + beatKick * 0.08);
+  bg = governColor(bg, 0.26 + beatKick * 0.035);
 
-  // 2. Camera & Bold Elastic Rhythm-Driven Crystal Rig
+  // 2. Camera & Poised Rhythm-Driven Optical Crystal Rig (weighted presence, never deforms or jitters!)
   vec3 ro = vec3(0.0, 0.0, 4.15);
   vec3 rd = normalize(vec3(p, -1.72));
-  // On heavy kicks, the crystal physically punches forward in Z + levitates elastically in Y!
+  // Weighted acoustic levitation & subtle forward Z-breath on kicks
   vec3 heroCenter = vec3(
-    heroX + sin(rhythmPhase * 1.3) * 0.018 * subThump,
-    0.04 + 0.024 * sin(t * 1.15) + beatKick * 0.068,
-    beatKick * 0.34 + subThump * 0.14
+    heroX,
+    0.04 + 0.020 * sin(t * 1.10) + beatKick * 0.022,
+    beatKick * 0.11 + subThump * 0.05
   );
 
   vec2 mOff = (u_mouse - 0.5) * 1.10;
   PrismParams pr;
   pr.heroCenter = heroCenter;
-  // Gyroscopic spin surge + torsional crystal twist on every kick & snare!
-  pr.rotXZ = rot2(t * 0.36 + rhythmPhase * 0.62 + beatKick * 0.26 + mOff.x * 0.85);
-  pr.rotYZ = rot2(0.22 * sin(t * 0.38) + (beatKick - snareSnap) * 0.22 - mOff.y * 0.68);
-  pr.shardRot = rot2(t * 1.15 + rhythmPhase * 1.45);
-  pr.pulse = 0.59 + subThump * 0.135 + beatKick * 0.165;
-  pr.twist = 0.16 + u_mid * 0.58 + beatKick * 0.50 + snareSnap * 0.28 + sin(t * 0.68) * 0.10;
+  // Smooth gyroscopic cadence + crisp architectural facet integrity
+  pr.rotXZ = rot2(t * 0.34 + rhythmPhase * 0.26 + beatKick * 0.08 + mOff.x * 0.85);
+  pr.rotYZ = rot2(0.20 * sin(t * 0.36) + (beatKick - snareSnap) * 0.07 - mOff.y * 0.68);
+  pr.shardRot = rot2(t * 1.05 + rhythmPhase * 0.65);
+  pr.pulse = 0.60 + subThump * 0.048 + beatKick * 0.062;
+  pr.twist = 0.12 + u_mid * 0.22 + beatKick * 0.15 + snareSnap * 0.07 + sin(t * 0.68) * 0.06;
 
-  // Compact jewel satellites sling outward elastically on bass kicks and snap back in!
-  float a0 = t * 0.55 + rhythmPhase * 0.62;
-  float a1 = t * 0.72 + rhythmPhase * 0.78 + 2.094;
-  float a2 = t * 0.88 + rhythmPhase * 0.92 + 4.188;
-  float sling = 1.0 + beatKick * 0.26 + subThump * 0.10;
+  // Compact jewel satellites breathe outward gracefully on bass kicks
+  float a0 = t * 0.55 + rhythmPhase * 0.30;
+  float a1 = t * 0.72 + rhythmPhase * 0.38 + 2.094;
+  float a2 = t * 0.88 + rhythmPhase * 0.44 + 4.188;
+  float sling = 1.0 + beatKick * 0.10 + subThump * 0.045;
   pr.shard0 = heroCenter + vec3(cos(a0) * 0.76 * sling, sin(a0 * 1.3) * 0.34 * sling, sin(a0) * 0.56);
   pr.shard1 = heroCenter + vec3(cos(a1) * 0.85 * sling, sin(a1 * 1.3 + 1.0) * 0.34 * sling, sin(a1) * 0.62);
   pr.shard2 = heroCenter + vec3(cos(a2) * 0.90 * sling, sin(a2 * 1.3 + 2.0) * 0.32 * sling, sin(a2) * 0.66);
 
-  // Precompute orthonormal bases for twin analytical 3D optical rings (pitch & expand boldly on beats!)
+  // Precompute orthonormal bases for twin analytical 3D optical rings (poised gyroscopic precession)
   vec3 r1N = normalize(vec3(
-    sin(0.55 + mOff.x * 0.32 + beatKick * 0.24) * cos(t * 0.18 + rhythmPhase * 0.22),
-    cos(1.06 - mOff.y * 0.32 - snareSnap * 0.22),
+    sin(0.55 + mOff.x * 0.32 + beatKick * 0.085) * cos(t * 0.18 + rhythmPhase * 0.10),
+    cos(1.06 - mOff.y * 0.32 - snareSnap * 0.075),
     sin(1.06 - mOff.y * 0.32) * 0.68
   ));
   vec3 r1U = normalize(cross(abs(r1N.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), r1N));
   vec3 r1V = cross(r1N, r1U);
 
   vec3 r2N = normalize(vec3(
-    -cos(0.68 - mOff.x * 0.24 - snareSnap * 0.26) * 0.75,
-    sin(0.76 + mOff.y * 0.26 + beatKick * 0.26),
+    -cos(0.68 - mOff.x * 0.24 - snareSnap * 0.085) * 0.75,
+    sin(0.76 + mOff.y * 0.26 + beatKick * 0.085),
     cos(0.76 + mOff.y * 0.26) * 0.72
   ));
   vec3 r2U = normalize(cross(abs(r2N.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), r2N));
   vec3 r2V = cross(r2N, r2U);
 
-  float ring1R = 0.80 + subThump * 0.15 + beatKick * 0.20;
-  float ring2R = 0.95 + u_mid * 0.13 + snareSnap * 0.18 + beatKick * 0.09;
-  float ringClock = t + rhythmPhase * 0.45;
-  RingEval ring1 = evalAnalyticalRing(ro, rd, heroCenter, r1U, r1V, r1N, ring1R, 0.0046 + beatKick * 0.0022, 1.25, 0.4, sec, acc, ringClock);
-  RingEval ring2 = evalAnalyticalRing(ro, rd, heroCenter, r2U, r2V, r2N, ring2R, 0.0032 + snareSnap * 0.0020, -0.95, 2.5, sec, acc, ringClock);
+  float ring1R = 0.80 + subThump * 0.055 + beatKick * 0.075;
+  float ring2R = 0.94 + u_mid * 0.050 + snareSnap * 0.065 + beatKick * 0.035;
+  float ringClock = t + rhythmPhase * 0.22;
+  RingEval ring1 = evalAnalyticalRing(ro, rd, heroCenter, r1U, r1V, r1N, ring1R, 0.0044 + beatKick * 0.0010, 1.20, 0.4, sec, acc, ringClock);
+  RingEval ring2 = evalAnalyticalRing(ro, rd, heroCenter, r2U, r2V, r2N, ring2R, 0.0030 + snareSnap * 0.0009, -0.92, 2.5, sec, acc, ringClock);
 
-  // 3. Dynamic Bounding-Sphere Accelerated Dual-Interface Crystal Raymarch (expands cleanly with kicks!)
+  // 3. Dynamic Bounding-Sphere Accelerated Dual-Interface Crystal Raymarch
   vec3 oc = ro - heroCenter;
   float b = dot(oc, rd);
-  float boundR = 1.20 + beatKick * 0.26 + subThump * 0.10;
+  float boundR = 1.18 + beatKick * 0.12 + subThump * 0.05;
   float c = dot(oc, oc) - boundR * boundR;
   float disc = b * b - c;
 
@@ -699,7 +699,7 @@ void main() {
       }
 
       // Clean 18-step internal trace with ZERO overshoot to find exact back-face exit & thickness!
-      float disp = 0.042 + u_mid * 0.048 + beatKick * 0.095 + snareSnap * 0.065;
+      float disp = 0.038 + u_mid * 0.030 + beatKick * 0.042 + snareSnap * 0.028;
       vec3 rdIn = refract(rd, N1, 1.0 / 1.54);
       if (dot(rdIn, rdIn) < 0.001) rdIn = rd;
 
@@ -741,9 +741,9 @@ void main() {
       vec3 prismSpectrum = 0.52 + 0.48 * cos(vec3(0.0, 2.094, 4.188) + ndotv * 5.8 + thickness * 3.6 + u_time * 0.55);
       vec3 backRidgeGlow = mix(mix(sec, acc, 0.6), prismSpectrum, 0.42) * backEdge * mix(crystalTrans, vec3(1.0), 0.35) * (0.28 + u_treble * 0.24 + u_beat * 0.20);
 
-      // Subtle living liquid-light core heart pulsing boldly inside the crystal on bass kicks!
-      float innerCore = exp(-pow(thickness - 0.78, 2.0) * 4.5) * (0.10 + subThump * 0.24 + beatKick * 0.28 + u_bloom * 0.12);
-      refracted += mix(sec, acc, 0.58) * innerCore + backRidgeGlow * (1.0 + snareSnap * 0.85 + beatKick * 0.65);
+      // Subtle living liquid-light core heart breathing inside the crystal on bass kicks
+      float innerCore = exp(-pow(thickness - 0.78, 2.0) * 4.5) * (0.09 + subThump * 0.13 + beatKick * 0.15 + u_bloom * 0.10);
+      refracted += mix(sec, acc, 0.58) * innerCore + backRidgeGlow * (1.0 + snareSnap * 0.42 + beatKick * 0.34);
 
       // Front-surface architectural studio reflection + finite-distance glass speculars (Fresnel-weighted!)
       // Using finite-distance studio lamps + Fresnel weighting prevents flat front facets from ever flashing solid white paper!
@@ -762,13 +762,13 @@ void main() {
 
       vec3 crystalCol = mix(refracted, reflected * 0.88, clamp(fresnel * 0.78 + 0.04, 0.0, 0.84));
 
-      // Restrained, surgical luxury prism dispersion strictly on cut bevel edges & grazing rim — ignites boldly on beats!
-      vec3 bevelCol = mix(vec3(1.16, 1.14, 1.12), prismSpectrum, 0.42 + beatKick * 0.22);
-      crystalCol += bevelCol * facetEdge * (0.40 + u_treble * 0.34 + beatKick * 0.55 + snareSnap * 0.48);
-      crystalCol += mix(sec, acc, 0.55) * rimFire * (0.34 + u_bloom * 0.22 + beatKick * 0.35);
-      crystalCol += prismSpectrum * rimFire * (0.22 + u_treble * 0.28 + beatKick * 0.44 + snareSnap * 0.32);
-      crystalCol += vec3(1.36, 1.33, 1.28) * spec1 * glassSpecWeight * (0.90 + u_treble * 0.45 + snareSnap * 0.45);
-      crystalCol += mix(acc, vec3(0.62, 0.92, 1.0), 0.48) * spec2 * glassSpecWeight * (0.48 + beatKick * 0.36);
+      // Restrained, surgical luxury prism dispersion strictly on cut bevel edges & grazing rim
+      vec3 bevelCol = mix(vec3(1.16, 1.14, 1.12), prismSpectrum, 0.40 + beatKick * 0.12);
+      crystalCol += bevelCol * facetEdge * (0.38 + u_treble * 0.28 + beatKick * 0.26 + snareSnap * 0.24);
+      crystalCol += mix(sec, acc, 0.55) * rimFire * (0.32 + u_bloom * 0.18 + beatKick * 0.17);
+      crystalCol += prismSpectrum * rimFire * (0.20 + u_treble * 0.22 + beatKick * 0.22 + snareSnap * 0.16);
+      crystalCol += vec3(1.36, 1.33, 1.28) * spec1 * glassSpecWeight * (0.88 + u_treble * 0.36 + snareSnap * 0.24);
+      crystalCol += mix(acc, vec3(0.62, 0.92, 1.0), 0.48) * spec2 * glassSpecWeight * (0.46 + beatKick * 0.18);
 
       if (matHit >= 2.5) {
         // Exquisite dark obsidian-diamond satellite jewels with sharp silver-prism bevel fire (not matte gray!)
@@ -794,12 +794,12 @@ void main() {
   vec3 r2Col = ring2.depth < crystalDepth ? ring2.light : ring2.light * mix(crystalTrans, vec3(1.0), 0.35);
   col += r1Col * r1Vis + r2Col * r2Vis;
 
-  // 5. Lower Gallery-Floor Silky Prismatic Acoustic Reflection Horizon (surges boldly with sub-bass!)
+  // 5. Lower Gallery-Floor Silky Prismatic Acoustic Reflection Horizon
   float specV = sampleSpecSoft(uv.x);
-  float horizonY = 0.160 + specV * (0.105 + subThump * 0.068 + beatKick * 0.052) + sin(uv.x * 7.5 + u_time * 1.15 + rhythmPhase * 0.6) * (0.005 + beatKick * 0.007);
+  float horizonY = 0.155 + specV * (0.068 + subThump * 0.032 + beatKick * 0.024) + sin(uv.x * 7.5 + u_time * 1.10 + rhythmPhase * 0.32) * (0.004 + beatKick * 0.003);
   float dRib = uv.y - horizonY;
   float edgeFade = smoothstep(0.0, 0.14, uv.x) * smoothstep(1.0, 0.86, uv.x);
-  float ribDisp = 0.0018 * (0.55 + specV + beatKick * 0.95);
+  float ribDisp = 0.0017 * (0.55 + specV + beatKick * 0.48);
   vec3 silkCore = vec3(
     exp(-pow((dRib - ribDisp) / 0.0024, 2.0)),
     exp(-pow( dRib            / 0.0022, 2.0)),
@@ -807,7 +807,7 @@ void main() {
   );
   float silkMist = exp(-pow(dRib / 0.026, 2.0)) * 0.24;
   vec3 silkTint = mix(acc, vec3(1.16, 1.13, 1.09), 0.42);
-  col += (silkCore * silkTint * 0.78 + mix(sec, acc, 0.55) * silkMist) * edgeFade * (0.28 + specV * 0.72 + beatKick * 0.42 + u_bloom * 0.20);
+  col += (silkCore * silkTint * 0.76 + mix(sec, acc, 0.55) * silkMist) * edgeFade * (0.28 + specV * 0.62 + beatKick * 0.22 + u_bloom * 0.18);
 
   col += evalRipples(uv, aspect);
   outColor = vec4(finishSceneOutput(col, p, uv, aspect), 1.0);
@@ -1246,10 +1246,10 @@ void main() {
   vec3 sec = governColor(u_secondary, 0.46);
   vec3 acc = governColor(u_accent, 0.78);
 
-  // Architectural curved glass wall flute coordinates (subtle breathing sway on heavy bass!)
+  // Architectural curved glass wall flute coordinates (solid stationary glass wall; light & art dance behind it!)
   float ribCount = clamp(floor(u_res.x / 30.0), 26.0, 52.0);
-  float curvedX = uv.x + sin((uv.x - 0.5) * PI) * (0.016 + beatKick * 0.014);
-  float ribCoord = curvedX * ribCount + mOff.x * 0.72 + sin(rhythmPhase * 0.85) * 0.22 * subThump;
+  float curvedX = uv.x + sin((uv.x - 0.5) * PI) * 0.016;
+  float ribCoord = curvedX * ribCount + mOff.x * 0.68;
   float ribId = floor(ribCoord);
   float ribLocal = fract(ribCoord) * 2.0 - 1.0; // -1..+1 across each vertical crystal glass cylinder
 
@@ -1262,45 +1262,44 @@ void main() {
 
   float ribU = (ribId + 0.5) / ribCount;
   float distFromCenter = abs(ribU - 0.5) * 2.0; // 0 at center -> 1 at outer flanks
-  // Symmetric spectrum distribution: punchy bass in center/flanks, crisp highs shimmering outward!
   float specAtRib = sampleFluteSpec(ribU);
-  float ribEnergy = clamp(specAtRib * 1.15 + beatKick * (0.38 - distFromCenter * 0.14) + snareSnap * distFromCenter * 0.28, 0.0, 1.35);
+  float ribEnergy = clamp(specAtRib * 0.92 + beatKick * (0.22 - distFromCenter * 0.08) + snareSnap * distFromCenter * 0.16, 0.0, 1.10);
 
-  // Center-to-edge traveling optical bass shockwave cascading sequentially across the 36 glass flutes!
-  float shockFront = (1.0 - clamp(beatKick, 0.0, 1.0)) * 1.15;
-  float fluteShock = exp(-pow((distFromCenter - shockFront) * 5.2, 2.0)) * smoothstep(0.05, 0.30, beatKick);
-  float cascade = 0.5 + 0.5 * sin(ribU * 11.0 - u_time * 1.65 - rhythmPhase * 1.45 + u_seed * 2.0);
-  float flutePulse = ribEnergy * 0.82 + cascade * (0.14 + subThump * 0.24) + fluteShock * 0.65;
+  // Smooth center-to-edge traveling optical bass wave cascading softly across the glass flutes
+  float shockFront = (1.0 - clamp(beatKick, 0.0, 1.0)) * 1.10;
+  float fluteShock = exp(-pow((distFromCenter - shockFront) * 3.6, 2.0)) * smoothstep(0.08, 0.34, beatKick);
+  float cascade = 0.5 + 0.5 * sin(ribU * 9.5 - u_time * 1.25 - rhythmPhase * 0.65 + u_seed * 2.0);
+  float flutePulse = ribEnergy * 0.68 + cascade * (0.12 + subThump * 0.14) + fluteShock * 0.34;
 
-  // Aspect-preserving full-bleed cover UV with BOLD subwoofer zoom-thump & per-flute vertical kinetic bounce!
+  // Aspect-preserving full-bleed cover UV with poised breathing zoom
   vec2 coverScale = aspect >= 1.0 ? vec2(1.0, 1.0 / aspect) : vec2(aspect, 1.0);
-  float coverZoom = 0.90 - beatKick * 0.062 - subThump * 0.032;
+  float coverZoom = 0.90 - beatKick * 0.020 - subThump * 0.012;
   vec2 baseCovUv = (uv - 0.5) * coverScale * coverZoom + 0.5 - mOff * 0.022;
 
-  // Bold cylindrical lens refraction + vertical kinetic lift per glass rod so cover art visibly dances behind the glass!
-  float refractScale = 0.022 + subThump * 0.044 + specAtRib * 0.072 + beatKick * 0.042 + fluteShock * 0.032;
-  float verticalKick = (specAtRib - 0.14) * (0.088 + beatKick * 0.072) * (mod(ribId, 2.0) < 0.5 ? 1.0 : -0.75);
-  float chroma = (0.007 + u_mid * 0.014 + beatKick * 0.030 + snareSnap * 0.022 + fluteShock * 0.018) * (0.62 + ribFresnel * 1.38);
+  // Coherent cylindrical glass refraction + silky undulating optical wave behind the flutes (no harsh alternating shear!)
+  float refractScale = 0.020 + subThump * 0.018 + specAtRib * 0.030 + beatKick * 0.018 + fluteShock * 0.012;
+  float verticalWave = (specAtRib - 0.12) * (0.024 + beatKick * 0.020) * cos(ribU * 6.28318 + rhythmPhase * 0.35);
+  float chroma = (0.005 + u_mid * 0.007 + beatKick * 0.013 + snareSnap * 0.010 + fluteShock * 0.008) * (0.52 + ribFresnel * 1.15);
 
   vec3 refractedMesh;
   if (u_hasCover > 0.5) {
-    vec2 gOff = vec2(cylSlope * refractScale, verticalKick + sin(ribU * 6.0 + t) * 0.006);
-    vec2 rOff = vec2(cylSlope * (refractScale + chroma), verticalKick - cylSlope * 0.008);
-    vec2 bOff = vec2(cylSlope * (refractScale - chroma), verticalKick + cylSlope * 0.008);
+    vec2 gOff = vec2(cylSlope * refractScale, verticalWave + sin(ribU * 5.0 + t) * 0.004);
+    vec2 rOff = vec2(cylSlope * (refractScale + chroma), verticalWave - cylSlope * 0.004);
+    vec2 bOff = vec2(cylSlope * (refractScale - chroma), verticalWave + cylSlope * 0.004);
 
-    vec3 fluidG = sampleFluidCoverMesh(uv + gOff * 0.85, t + rhythmPhase * 0.16);
+    vec3 fluidG = sampleFluidCoverMesh(uv + gOff * 0.78, t + rhythmPhase * 0.08);
     vec3 covR = sampleCoverFast(baseCovUv + rOff);
     vec3 covG = sampleCoverFast(baseCovUv + gOff);
     vec3 covB = sampleCoverFast(baseCovUv + bOff);
-    vec3 dispersedCov = governColor(boostVibrance(vec3(covR.r, covG.g, covB.b), 1.42), 0.60);
-    refractedMesh = mix(fluidG, dispersedCov, 0.66);
+    vec3 dispersedCov = governColor(boostVibrance(vec3(covR.r, covG.g, covB.b), 1.38), 0.58);
+    refractedMesh = mix(fluidG, dispersedCov, 0.64);
   } else {
-    vec2 warpR = uv + vec2(cylSlope * (refractScale + chroma), verticalKick * 0.7);
-    vec2 warpG = uv + vec2(cylSlope *  refractScale,          verticalKick * 0.7);
-    vec2 warpB = uv + vec2(cylSlope * (refractScale - chroma), verticalKick * 0.7);
-    float mR = fbm(warpR * 2.2 + vec2(t * 0.14 + rhythmPhase * 0.12, -t * 0.10));
-    float mG = fbm(warpG * 2.2 + vec2(t * 0.14 + rhythmPhase * 0.12, -t * 0.10));
-    float mB = fbm(warpB * 2.2 + vec2(t * 0.14 + rhythmPhase * 0.12, -t * 0.10));
+    vec2 warpR = uv + vec2(cylSlope * (refractScale + chroma), verticalWave * 0.6);
+    vec2 warpG = uv + vec2(cylSlope *  refractScale,          verticalWave * 0.6);
+    vec2 warpB = uv + vec2(cylSlope * (refractScale - chroma), verticalWave * 0.6);
+    float mR = fbm(warpR * 2.2 + vec2(t * 0.14 + rhythmPhase * 0.06, -t * 0.10));
+    float mG = fbm(warpG * 2.2 + vec2(t * 0.14 + rhythmPhase * 0.06, -t * 0.10));
+    float mB = fbm(warpB * 2.2 + vec2(t * 0.14 + rhythmPhase * 0.06, -t * 0.10));
     vec3 cR = mix(pri * 1.2, mix(sec, acc, mR), smoothstep(0.18, 0.86, mR));
     vec3 cG = mix(pri * 1.2, mix(sec, acc, mG), smoothstep(0.18, 0.86, mG));
     vec3 cB = mix(pri * 1.2, mix(sec, acc, mB), smoothstep(0.18, 0.86, mB));
@@ -1308,37 +1307,36 @@ void main() {
   }
 
   vec3 galleryGround = mix(vec3(0.014, 0.016, 0.026), mix(pri * 0.88, sec * 0.58, 0.35), 0.82);
-  vec3 col = mix(galleryGround, refractedMesh, 0.86) * (0.66 + u_bloom * 0.14 + beatKick * 0.12);
+  vec3 col = mix(galleryGround, refractedMesh, 0.85) * (0.68 + u_bloom * 0.11 + beatKick * 0.055);
 
-  // Rhythmic sweeping diagonal architectural skylight beam (whips & flares across glass flutes on kicks!)
-  float skyShift = mOff.x * 0.24 + sin(rhythmPhase * 0.55) * 0.28 + beatKick * 0.18;
-  vec2 beamRot = rot2(-0.52 + beatKick * 0.08) * (p - vec2(skyShift, 0.12));
-  float skylight = exp(-beamRot.x * beamRot.x * (2.4 - beatKick * 0.5)) * smoothstep(-0.62, 0.68, uv.y);
+  // Poised architectural skylight shaft gliding gently across the fluted wall
+  float skyShift = mOff.x * 0.24 + sin(t * 0.35 + rhythmPhase * 0.18) * 0.14 + beatKick * 0.04;
+  vec2 beamRot = rot2(-0.52 + beatKick * 0.02) * (p - vec2(skyShift, 0.12));
+  float skylight = exp(-beamRot.x * beamRot.x * (2.5 - beatKick * 0.22)) * smoothstep(-0.62, 0.68, uv.y);
   float skylightSharp = exp(-beamRot.x * beamRot.x * 10.5) * smoothstep(-0.35, 0.72, uv.y);
 
   // Dual-sided 3D cylindrical bevel speculars
-  vec3 keyDir = normalize(vec3(mOff.x * 1.35 + 0.52 + sin(rhythmPhase * 0.9) * 0.24, 0.45, 0.72));
+  vec3 keyDir = normalize(vec3(mOff.x * 1.35 + 0.52 + sin(t * 0.45 + rhythmPhase * 0.28) * 0.12, 0.45, 0.72));
   vec3 fillDir = normalize(vec3(-0.72, -0.20, 0.66));
   float keySpec = pow(max(dot(ribN, keyDir), 0.0), 20.0);
   float fillSpec = pow(max(dot(ribN, fillDir), 0.0), 16.0);
   float cleftShadow = pow(abs(ribLocal), 6.5);
-  vec3 flutePrism = 0.52 + 0.48 * cos(vec3(0.0, 2.094, 4.188) + ribLocal * 2.6 + ribU * 4.2 - u_time * 0.42 - rhythmPhase * 0.55);
+  vec3 flutePrism = 0.52 + 0.48 * cos(vec3(0.0, 2.094, 4.188) + ribLocal * 2.6 + ribU * 4.2 - u_time * 0.38 - rhythmPhase * 0.22);
 
-  // Kinetic Translucent Light-Organ Columns rising inside every glass cylinder with real-time audio!
-  // Strongest across sweeping left/right glass wings while staying refined near center lyric reading zone!
-  float colHalfH = 0.08 + clamp(specAtRib * 0.46 + beatKick * 0.22 + fluteShock * 0.14, 0.0, 0.56);
+  // Refined Translucent Glass-Rod Luminance Swells on outer wings (poetic & musical without club-bar distraction)
+  float colHalfH = 0.08 + clamp(specAtRib * 0.26 + beatKick * 0.11 + fluteShock * 0.07, 0.0, 0.38);
   float colBody = exp(-pow(max(0.0, abs(uv.y - 0.48) - colHalfH * 0.45) / max(colHalfH * 0.75, 0.05), 2.0));
-  float rodCore = pow(1.0 - abs(ribLocal), 2.2);
-  float wingBoost = mix(0.42, 1.15, smoothstep(0.18, 0.68, distFromCenter));
-  vec3 organTint = mix(mix(sec, acc, clamp(specAtRib * 0.9 + 0.2, 0.0, 1.0)), flutePrism, 0.28 + snareSnap * 0.24);
-  col += organTint * colBody * rodCore * wingBoost * (0.14 + specAtRib * 0.42 + beatKick * 0.28 + fluteShock * 0.34);
+  float rodCore = pow(1.0 - abs(ribLocal), 2.4);
+  float wingBoost = mix(0.24, 0.78, smoothstep(0.22, 0.74, distFromCenter));
+  vec3 organTint = mix(mix(sec, acc, clamp(specAtRib * 0.85 + 0.2, 0.0, 1.0)), flutePrism, 0.24 + snareSnap * 0.14);
+  col += organTint * colBody * rodCore * wingBoost * (0.06 + specAtRib * 0.20 + beatKick * 0.14 + fluteShock * 0.16);
 
-  // Razor vertical specular ridge glints flashing dynamically with skylight, shockwave, and snares!
+  // Crisp vertical glass specular ridges & restrained prism Fresnel shimmer
   vec3 ridgeLight = mix(acc, vec3(1.18, 1.15, 1.10), 0.52);
-  col += ridgeLight * keySpec * (0.12 + skylight * 0.32 + skylightSharp * 0.28 + flutePulse * 0.36 + snareSnap * 0.30);
-  col += mix(sec, vec3(0.68, 0.90, 1.0), 0.48) * fillSpec * (0.055 + specAtRib * 0.16 + beatKick * 0.14);
-  col += flutePrism * ribFresnel * (0.06 + specAtRib * 0.22 + beatKick * 0.26 + fluteShock * 0.30) * (0.50 + skylight * 0.50);
-  col += mix(sec, acc, 0.52) * skylight * (0.08 + beatKick * 0.18);
+  col += ridgeLight * keySpec * (0.11 + skylight * 0.28 + skylightSharp * 0.20 + flutePulse * 0.18 + snareSnap * 0.14);
+  col += mix(sec, vec3(0.68, 0.90, 1.0), 0.48) * fillSpec * (0.05 + specAtRib * 0.10 + beatKick * 0.075);
+  col += flutePrism * ribFresnel * (0.05 + specAtRib * 0.12 + beatKick * 0.13 + fluteShock * 0.14) * (0.50 + skylight * 0.50);
+  col += mix(sec, acc, 0.52) * skylight * (0.07 + beatKick * 0.08);
 
   // Tactile optical glass groove contrast
   col *= mix(1.0, 0.56, cleftShadow * 0.74);
@@ -1426,11 +1424,11 @@ void main() {
   float aspect = u_res.x / max(u_res.y, 1.0);
   vec2 p = (uv - 0.5) * vec2(aspect, 1.0);
 
-  // Subtle subwoofer cinema lens breath zoom + bold beat-reactive optical lens chromatic edge kiss!
-  float beatP = clamp(u_beat, 0.0, 1.2);
+  // Subtle subwoofer cinema lens breath zoom + restrained beat-reactive optical lens chromatic edge kiss
+  float beatP = clamp(u_beat, 0.0, 1.0);
   vec2 fromCenter = uv - 0.5;
-  vec2 breathUv = 0.5 + fromCenter * (1.0 - beatP * 0.014);
-  float caAmt = (0.0012 + beatP * 0.0038 + u_transition * 0.0044) * dot(fromCenter, fromCenter);
+  vec2 breathUv = 0.5 + fromCenter * (1.0 - beatP * 0.0055);
+  float caAmt = (0.0011 + beatP * 0.0022 + u_transition * 0.0040) * dot(fromCenter, fromCenter);
   float r = texture(u_sceneTex, clamp(breathUv + fromCenter * caAmt, 0.001, 0.999)).r;
   float g = texture(u_sceneTex, clamp(breathUv, 0.001, 0.999)).g;
   float b = texture(u_sceneTex, clamp(breathUv - fromCenter * caAmt, 0.001, 0.999)).b;

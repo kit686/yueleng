@@ -13,7 +13,7 @@ import {
 import type { AudioTelemetry } from "../types/lume";
 
 // Bump whenever GL pipeline changes so HMR cleanly recovers from any lost/stale WebGL2 canvas
-const ENGINE_REV = 9;
+const ENGINE_REV = 10;
 
 export interface PrismCanvasHandle {
   triggerRipple: (clientX: number, clientY: number) => void;
@@ -562,36 +562,36 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
         midPrev = midRaw;
 
         if (tel.is_playing) {
-          const kickTrigger = subDelta * 3.8 + subFlux * 4.6;
-          if (kickTrigger > 0.08) {
-            const kickPower = Math.min(1.0, kickTrigger * 1.35);
-            if (kickPower > beatImpulse * 0.72) {
-              beatSpringVel += (kickPower - beatSpring) * 16.5;
+          const kickTrigger = subDelta * 3.2 + subFlux * 3.8;
+          if (kickTrigger > 0.11) {
+            const kickPower = Math.min(1.0, kickTrigger * 1.12);
+            if (kickPower > beatImpulse * 0.76) {
+              beatSpringVel += (kickPower - beatSpring) * 11.0;
             }
             beatImpulse = Math.min(1.0, Math.max(beatImpulse, kickPower));
           }
-          const snareTrigger = midFlux * 5.8 + Math.max(0, highRaw - tel.treble) * 3.2;
-          if (snareTrigger > 0.08) {
-            snareSnap = Math.min(1.0, Math.max(snareSnap, snareTrigger * 1.25));
+          const snareTrigger = midFlux * 4.8 + Math.max(0, highRaw - tel.treble) * 2.6;
+          if (snareTrigger > 0.10) {
+            snareSnap = Math.min(1.0, Math.max(snareSnap, snareTrigger * 1.05));
           }
-          // Fast attack, tactile punchy release for sustained 808 thump
-          const thumpTarget = Math.min(1.0, Math.pow(subNorm, 1.15) * 0.85 + tel.bass * 0.35);
-          subThump += (thumpTarget - subThump) * Math.min(1, dt * (thumpTarget > subThump ? 22.0 : 7.5));
+          // Fast attack, weighted luxury release for sustained 808 thump
+          const thumpTarget = Math.min(1.0, Math.pow(subNorm, 1.2) * 0.80 + tel.bass * 0.30);
+          subThump += (thumpTarget - subThump) * Math.min(1, dt * (thumpTarget > subThump ? 18.0 : 6.8));
         } else {
           subThump *= Math.max(0, 1 - dt * 5.0);
         }
 
-        beatImpulse = Math.max(0, beatImpulse - dt * 3.1);
-        snareSnap = Math.max(0, snareSnap - dt * 4.4);
+        beatImpulse = Math.max(0, beatImpulse - dt * 3.4);
+        snareSnap = Math.max(0, snareSnap - dt * 4.8);
 
-        // Underdamped physical spring oscillator: crisp outward kick punch + subtle elastic rebound!
-        const springAcc = (beatImpulse - beatSpring) * 165.0 - beatSpringVel * 14.5;
+        // Weighted precision spring oscillator: crisp outward kick impulse with poised recovery (no frantic jitter!)
+        const springAcc = (beatImpulse - beatSpring) * 145.0 - beatSpringVel * 19.0;
         beatSpringVel += springAcc * dt;
-        beatSpring = Math.max(-0.18, Math.min(1.25, beatSpring + beatSpringVel * dt));
+        beatSpring = Math.max(-0.08, Math.min(1.02, beatSpring + beatSpringVel * dt));
         const elasticKick = Math.max(0, beatSpring);
 
-        // Audio-accelerated kinetic rhythm phase (surges smoothly forward on every beat!)
-        rhythmPhase += dt * (tel.is_playing ? 0.42 + subThump * 1.45 + elasticKick * 3.2 : 0.14);
+        // Audio-accelerated kinetic rhythm phase (glides smoothly forward on every beat)
+        rhythmPhase += dt * (tel.is_playing ? 0.36 + subThump * 1.05 + elasticKick * 2.0 : 0.14);
 
         // Dynamically boosted reactive bands (preserves calm idle when paused)
         const dynBass = tel.is_playing ? Math.min(1.0, Math.max(tel.bass * 1.25, subThump)) : tel.bass;
@@ -733,12 +733,12 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
         gl.uniform1f(compLocs.beat, elasticKick);
         const bloomStr =
           activeSpace === "prism"
-            ? 0.56 + tel.chorus_bloom * 0.14 + elasticKick * 0.24
+            ? 0.56 + tel.chorus_bloom * 0.14 + elasticKick * 0.12
             : activeSpace === "nebula"
-              ? 0.58 + tel.chorus_bloom * 0.15 + elasticKick * 0.22
+              ? 0.58 + tel.chorus_bloom * 0.15 + elasticKick * 0.18
               : activeSpace === "monolith"
-                ? 0.46 + tel.chorus_bloom * 0.14 + elasticKick * 0.24
-                : 0.44 + tel.chorus_bloom * 0.12 + elasticKick * 0.18;
+                ? 0.45 + tel.chorus_bloom * 0.12 + elasticKick * 0.11
+                : 0.44 + tel.chorus_bloom * 0.12 + elasticKick * 0.16;
         gl.uniform1f(compLocs.bloomStrength, bloomStr);
         gl.uniform1f(compLocs.transition, transitionRef.current);
         gl.drawArrays(gl.TRIANGLES, 0, 6);
@@ -782,7 +782,15 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
         glRef.current = null;
         coverTexRef.current = null;
       };
-    }, [telemetryRef, glRevision, PRISM_SINGULARITY_FRAG, LIQUID_VINYL_FRAG, ACOUSTIC_NEBULA_FRAG, KINETIC_MONOLITH_FRAG]);
+    }, [
+      telemetryRef,
+      glRevision,
+      PRISM_SINGULARITY_FRAG,
+      LIQUID_VINYL_FRAG,
+      ACOUSTIC_NEBULA_FRAG,
+      KINETIC_MONOLITH_FRAG,
+      POST_COMPOSITE_FRAG,
+    ]);
 
     return <canvas key={`${ENGINE_REV}-${glRevision}`} ref={canvasRef} className="fluid-backdrop-canvas" />;
   },
