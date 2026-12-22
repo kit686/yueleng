@@ -570,11 +570,12 @@ void main() {
   float grooveFlow = u_director.z;
 
   // Clean right-side editorial showcase (never invades left-side lyrics!) or centered hero in zen/empty mode
-  float heroX = mix(0.62, 0.0, u_centerMix);
-  vec2 heroScreen = vec2(mix(0.26 * aspect, 0.0, u_centerMix), 0.02);
+  float portraitMix = smoothstep(0.92, 0.72, aspect);
+  float heroX = mix(0.62, 0.0, u_centerMix) * (1.0 - portraitMix);
+  vec2 heroScreen = vec2(mix(0.26 * aspect, 0.0, u_centerMix) * (1.0 - portraitMix), mix(0.02, 0.14, portraitMix));
 
   // 1. Full-Bleed Fluid Album Cover Darkroom + Incoming Beam -> Refracted Prism Spectrum Theater!
-  vec2 heroUv = vec2(mix(0.76, 0.5, u_centerMix), 0.52);
+  vec2 heroUv = vec2(mix(0.76, 0.5, max(u_centerMix, portraitMix)), mix(0.52, 0.64, portraitMix));
   vec2 pulsedUv = (uv - heroUv) * (1.0 - beatKick * 0.015 - subThump * 0.008) + heroUv;
   vec2 bgWarp = vec2(
     fbm(p * 1.10 + vec2(t * 0.14 + grooveFlow * 0.08, -t * 0.11)),
@@ -653,12 +654,13 @@ void main() {
   bg = governColor(bg, 0.38 + sectionLift * 0.07 + beatKick * 0.03);
 
   // 2. Camera & Poised Rhythm-Driven Optical Crystal Rig (weighted presence, never deforms or jitters!)
-  vec3 ro = vec3(0.0, 0.0, 4.15);
+  float portraitCamZ = mix(4.15, clamp(2.85 / max(aspect, 0.36), 4.15, 6.45), portraitMix);
+  vec3 ro = vec3(0.0, 0.0, portraitCamZ);
   vec3 rd = normalize(vec3(p, -1.72));
   // Weighted acoustic levitation & subtle forward Z-breath on kicks
   vec3 heroCenter = vec3(
     heroX,
-    0.04 + 0.020 * sin(t * 1.10) + beatKick * 0.022,
+    0.04 + portraitMix * 0.42 + 0.020 * sin(t * 1.10) + beatKick * 0.022,
     beatKick * 0.11 + subThump * 0.05
   );
 
@@ -968,15 +970,19 @@ void main() {
   vec3 camU = cross(camR, camF);
   vec3 rd = normalize(camF * 1.72 + camR * p.x + camU * p.y);
 
-  // Aspect-adaptive editorial framing: entire 3D platter + orbital silk stays inside left stage (never cropped on left, never collides with right lyrics!)
+  // Aspect-adaptive editorial framing: entire 3D platter + orbital silk stays inside left stage on desktop,
+  // and scales proportionally in upper showcase center on mobile portrait (aspect < 0.92) without side clipping!
+  float portraitMix = smoothstep(0.92, 0.72, aspect);
   float edCenterX = -0.515 * aspect;
   float edDiscR = clamp(0.392 * aspect, 0.54, 0.72);
+  float portraitDiscR = clamp(aspect * 0.74, 0.36, 0.76);
   vec3 discCenter = vec3(
-    mix(edCenterX, 0.0, u_centerMix),
-    0.04 + sin(t * 0.95) * 0.014 + beatKick * 0.018,
+    mix(edCenterX, 0.0, max(u_centerMix, portraitMix)),
+    0.04 + portraitMix * 0.34 + sin(t * 0.95) * 0.014 + beatKick * 0.018,
     0.0
   );
-  float discR = mix(edDiscR, 0.94, u_centerMix) * (1.0 + subThump * 0.014 + beatKick * 0.018);
+  float baseDiscR = mix(edDiscR, 0.94, u_centerMix);
+  float discR = mix(baseDiscR, portraitDiscR, portraitMix) * (1.0 + subThump * 0.014 + beatKick * 0.018);
   float labelR = discR * 0.405;
   float halfThick = mix(0.022, 0.026, u_centerMix);
 
@@ -1666,8 +1672,10 @@ void main() {
   vec3 acc = governColor(u_accent, 0.78);
   vec3 warmChampagne = mix(vec3(1.10, 1.02, 0.92), acc, 0.34);
 
-  // 1. Monumental Thick Smoked-Crystal Glass Pillars (14-18 sculptural columns, zero barcode noise!)
-  float ribCount = clamp(floor(u_res.x / 86.0), 14.0, 18.0);
+  // 1. Monumental Thick Smoked-Crystal Glass Pillars (14-18 columns on desktop; 7-10 wide pillars on portrait phone!)
+  float ribCount = aspect < 0.92
+    ? clamp(floor(u_res.x / 54.0), 7.0, 10.0)
+    : clamp(floor(u_res.x / 86.0), 14.0, 18.0);
   float curvedX = uv.x + sin((uv.x - 0.5) * PI) * 0.012;
   float ribCoord = curvedX * ribCount + mOff.x * 0.24;
   float ribId = floor(ribCoord);

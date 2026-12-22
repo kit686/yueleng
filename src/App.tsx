@@ -9,6 +9,7 @@ import {
   PenLine,
   QrCode,
   SlidersHorizontal,
+  Smartphone,
   Upload,
   X,
 } from "lucide-react";
@@ -34,6 +35,7 @@ import type {
   MoodPalette,
   PlaybackMode,
   PlaybackState,
+  PlatformInfo,
   Playlist,
   SyncStatus,
   Track,
@@ -83,6 +85,13 @@ export function App() {
     transferred_count: 0,
   });
   const [syncBusy, setSyncBusy] = useState(false);
+  const [pullBusy, setPullBusy] = useState(false);
+  const [platform, setPlatform] = useState<PlatformInfo>({
+    os: "windows",
+    is_mobile: typeof window !== "undefined" && window.innerWidth <= 768,
+    overlay_permission: true,
+    audio_permission: true,
+  });
 
   const [visualSpace, setVisualSpace] = useState<VisualSpaceId>(loadSavedSpace);
   const [zenMode, setZenMode] = useState(false);
@@ -254,16 +263,18 @@ export function App() {
     };
 
     (async () => {
-      const [lib, pals, pb, mons, devs, sync] = await Promise.all([
+      const [lib, pals, pb, mons, devs, sync, plat] = await Promise.all([
         api.getLibrary(),
         api.getPalettes(),
         api.getPlaybackState(),
         api.getMonitors(),
         api.getAudioDevices(),
         api.getSyncStatus(),
+        api.getPlatformInfo(),
       ]);
       if (disposed) return;
 
+      setPlatform(plat);
       setTracks(lib.tracks);
       setPlaylists(lib.playlists);
       setWatchedFolders(lib.watched_folders);
@@ -429,6 +440,20 @@ export function App() {
     };
   }, [applyCssColors, safePlayTrack, showNotice]);
 
+  // Refresh Android permission status whenever returning from system Settings
+  useEffect(() => {
+    const refreshPlatform = () => {
+      if (document.visibilityState === "hidden") return;
+      api.getPlatformInfo().then(setPlatform).catch(() => {});
+    };
+    window.addEventListener("focus", refreshPlatform);
+    document.addEventListener("visibilitychange", refreshPlatform);
+    return () => {
+      window.removeEventListener("focus", refreshPlatform);
+      document.removeEventListener("visibilitychange", refreshPlatform);
+    };
+  }, []);
+
   // Load album art lazily whenever featured track changes or its cover updates
   useEffect(() => {
     let alive = true;
@@ -540,12 +565,65 @@ export function App() {
 
   const handleImportFiles = async () => {
     setImportingNotice("正在读取音频与分析全曲声学色板…");
-    const matched = await api.pickAndImportFiles();
-    if (matched.length > 0) {
-      showNotice(`已载入 ${matched.length} 首曲目`, 2400);
-      await safePlayTrack(matched[0].id);
-    } else {
-      setImportingNotice(null);
+    try {
+      const matched = await api.pickAndImportFiles(platform.is_mobile);
+      if (matched.length > 0) {
+        showNotice(`已载入 ${matched.length} 首曲目`, 2400);
+        await safePlayTrack(matched[0].id);
+      } else {
+        setImportingNotice(null);
+      }
+    } catch (err) {
+      showNotice(typeof err === "string" ? err : "导入音频失败", 3400);
+    }
+  };
+
+  const handleScanAndroidMusic = async () => {
+    setImportingNotice("正在扫描手机本地音乐目录…");
+    try {
+      const matched = await api.scanAndroidMusic();
+      if (matched.length > 0) {
+        showNotice(`已扫描载入 ${matched.length} 首手机曲目`, 2800);
+        if (!playback.current_track_id) {
+          await safePlayTrack(matched[0].id);
+        }
+      } else {
+        showNotice("常见音乐目录暂未发现音频，可点「导入音频」手动选择", 3400);
+      }
+    } catch (err) {
+      showNotice(typeof err === "string" ? err : "扫描手机音乐失败", 3600);
+    }
+  };
+
+  const handlePullFromLanPeer = async (peerUrl: string) => {
+    setPullBusy(true);
+    setImportingNotice("正在通过局域网拉取电脑版曲库…");
+    try {
+      const count = await api.pullFromLanPeer(peerUrl);
+      showNotice(
+        count > 0 ? `已从电脑同步 ${count} 首新曲目（含封面与歌词）` : "当前曲库已与电脑端同步一致",
+        3400,
+      );
+    } catch (err) {
+      showNotice(typeof err === "string" ? err : "局域网连接失败，请确认同一 Wi-Fi 与地址", 4000);
+    } finally {
+      setPullBusy(false);
+    }
+  };
+
+  const handleRequestOverlayPermission = async () => {
+    await api.requestAndroidPermissions("overlay");
+    showNotice("请在系统设置中开启「乐棱」的悬浮窗权限后返回", 3800);
+  };
+
+  const handleEnterHalo = async () => {
+    if (platform.is_mobile && !platform.overlay_permission) {
+      await handleRequestOverlayPermission();
+      return;
+    }
+    const ok = await api.enterHaloNow();
+    if (platform.is_mobile) {
+      showNotice(ok ? "系统边缘光圈已点亮，切回桌面即可体验" : "请先授予悬浮窗权限", 3200);
     }
   };
 
@@ -742,7 +820,10 @@ export function App() {
   };
 
   return (
-    <div className={`lume-shell space-${visualSpace} ${zenMode ? "is-zen" : ""}`} onClick={handleStageClick}>
+    <div
+      className={`lume-shell space-${visualSpace} ${zenMode ? "is-zen" : ""} ${platform.is_mobile ? "is-mobile" : ""}`}
+      onClick={handleStageClick}
+    >
       {/* Layer 0: Multi-Pass HDR Bloom WebGL2 Optical Art Engine (Raymarching / Fluted Glass / GPU History Nebula / Vinyl) */}
       <PrismCanvasEngine
         ref={prismEngineRef}
@@ -825,17 +906,21 @@ export function App() {
             <span>光圈</span>
           </button>
 
-          <span className="win-divider" />
+          {!platform.is_mobile && (
+            <>
+              <span className="win-divider" />
 
-          <button className="win-ctrl-btn" onClick={() => api.minimizeWindow()} title="最小化（播放中自动点亮沉浸光圈）">
-            <Minus size={14} strokeWidth={1.65} />
-          </button>
-          <button className="win-ctrl-btn" onClick={() => api.toggleMaximizeWindow()} title="全屏画廊 / 还原">
-            <Maximize2 size={12.5} strokeWidth={1.65} />
-          </button>
-          <button className="win-ctrl-btn danger" onClick={() => api.hideToTray()} title="收起至托盘继续后台播放">
-            <X size={14} strokeWidth={1.65} />
-          </button>
+              <button className="win-ctrl-btn" onClick={() => api.minimizeWindow()} title="最小化（播放中自动点亮沉浸光圈）">
+                <Minus size={14} strokeWidth={1.65} />
+              </button>
+              <button className="win-ctrl-btn" onClick={() => api.toggleMaximizeWindow()} title="全屏画廊 / 还原">
+                <Maximize2 size={12.5} strokeWidth={1.65} />
+              </button>
+              <button className="win-ctrl-btn danger" onClick={() => api.hideToTray()} title="收起至托盘继续后台播放">
+                <X size={14} strokeWidth={1.65} />
+              </button>
+            </>
+          )}
         </div>
       </header>
 
@@ -874,16 +959,37 @@ export function App() {
               </div>
             )}
             <h1 className="empty-title">乐棱</h1>
-            <p className="empty-desc">拖入本地音频，开始聆听</p>
+            <p className="empty-desc">
+              {platform.is_mobile ? "导入手机本地音乐，或从电脑局域网同步" : "拖入本地音频，开始聆听"}
+            </p>
             <div className="gallery-cta-row">
-              <button className="btn-gallery" onClick={handleImportFiles}>
-                <Upload size={14} strokeWidth={1.8} />
-                <span>导入音频</span>
-              </button>
-              <button className="btn-gallery subtle" onClick={handleImportFolder}>
-                <FolderPlus size={14} strokeWidth={1.7} />
-                <span>选择文件夹</span>
-              </button>
+              {platform.is_mobile ? (
+                <>
+                  <button className="btn-gallery" onClick={handleScanAndroidMusic}>
+                    <Smartphone size={14} strokeWidth={1.8} />
+                    <span>扫描手机音乐</span>
+                  </button>
+                  <button className="btn-gallery subtle" onClick={handleImportFiles}>
+                    <Upload size={14} strokeWidth={1.8} />
+                    <span>选择音频文件</span>
+                  </button>
+                  <button className="btn-gallery subtle" onClick={() => setActiveDrawer("sync")}>
+                    <QrCode size={14} strokeWidth={1.7} />
+                    <span>电脑互传</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button className="btn-gallery" onClick={handleImportFiles}>
+                    <Upload size={14} strokeWidth={1.8} />
+                    <span>导入音频</span>
+                  </button>
+                  <button className="btn-gallery subtle" onClick={handleImportFolder}>
+                    <FolderPlus size={14} strokeWidth={1.7} />
+                    <span>选择文件夹</span>
+                  </button>
+                </>
+              )}
             </div>
           </div>
         ) : zenMode ? (
@@ -1185,6 +1291,7 @@ export function App() {
         telemetryRef={telemetryRef}
         showLyrics={showLyrics}
         zenMode={zenMode}
+        isMobile={platform.is_mobile}
         onToggleLyrics={toggleLyrics}
         onToggleZen={() => setZenMode((v) => !v)}
         onToggleFavorite={() => currentTrack && api.toggleFavorite(currentTrack.id)}
@@ -1194,7 +1301,7 @@ export function App() {
         onSeek={(ms) => api.seekTo(ms)}
         onVolume={(v) => api.setVolume(v)}
         onCycleMode={handleCycleMode}
-        onEnterHalo={() => api.enterHaloNow()}
+        onEnterHalo={handleEnterHalo}
       />
 
       {/* Slide-out Glass Drawers */}
@@ -1207,10 +1314,12 @@ export function App() {
           isPlaying={playback.is_playing}
           watchedFolders={watchedFolders}
           batchEnriching={batchEnriching}
+          isMobile={platform.is_mobile}
           onClose={() => setActiveDrawer("none")}
           onPlayTrack={(id, q) => safePlayTrack(id, q)}
           onImportFiles={handleImportFiles}
           onImportFolder={handleImportFolder}
+          onScanPhoneMusic={handleScanAndroidMusic}
           onRescanFolders={() => api.rescanFolders()}
           onBatchEnrich={handleBatchEnrichLibrary}
           onOpenTrackStudio={(id) => {
@@ -1236,6 +1345,9 @@ export function App() {
           currentTrack={currentTrack}
           haloActive={playback.halo_active}
           suppressedReason={playback.halo_suppressed_reason}
+          isMobile={platform.is_mobile}
+          overlayPermission={platform.overlay_permission}
+          onRequestOverlayPermission={handleRequestOverlayPermission}
           onClose={() => setActiveDrawer("none")}
           onChangeConfig={(cfg) => {
             setHaloConfig(cfg);
@@ -1256,9 +1368,12 @@ export function App() {
         <LanSyncDrawer
           status={syncStatus}
           busy={syncBusy}
+          pullBusy={pullBusy}
+          isMobile={platform.is_mobile}
           onClose={() => setActiveDrawer("none")}
           onStart={handleStartSync}
           onStop={handleStopSync}
+          onPullFromPeer={handlePullFromLanPeer}
         />
       )}
 
@@ -1267,6 +1382,7 @@ export function App() {
           track={studioTrack}
           coverUrl={studioCoverUrl}
           initialTab={studioTarget.tab}
+          isMobile={platform.is_mobile}
           onClose={() => setStudioTarget(null)}
           onNotice={(msg) => showNotice(msg, 3000)}
         />

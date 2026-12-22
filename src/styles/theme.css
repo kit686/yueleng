@@ -6440,3 +6440,536 @@ textarea {
   position: relative;
   z-index: 1;
 }
+
+/* ==================== Cross-Platform Sync Pull & Android Permission Badge ==================== */
+
+.sync-pull-card {
+  width: 100%;
+  padding: 14px;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.sync-pull-head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sync-pull-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sync-pull-row .search-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.perm-granted-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: rgba(140, 240, 194, 0.95);
+  background: rgba(54, 194, 132, 0.14);
+  border: 1px solid rgba(90, 224, 166, 0.28);
+  flex-shrink: 0;
+}
+
+/* ==================== Dedicated Android / Portrait Mobile Adaptation (<= 768px) ==================== */
+/* Strictly isolated so Windows desktop (>= 880px) remains 100% pixel-identical to v8.1 baseline! */
+
+@keyframes mobileSheetSlideUp {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 28px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@media (max-width: 768px) {
+  html,
+  body,
+  .lume-shell {
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* 1. Safe-area 2-row Mobile Gallery Topbar with Full-Width Sliding 4-Space Compass */
+  .lume-topbar {
+    height: auto !important;
+    min-height: 0 !important;
+    padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 8px !important;
+    display: flex !important;
+    flex-wrap: wrap !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    row-gap: 8px !important;
+    column-gap: 8px !important;
+    background: linear-gradient(180deg, rgba(8, 10, 16, 0.72) 0%, rgba(8, 10, 16, 0.26) 72%, rgba(8, 10, 16, 0) 100%) !important;
+    border-bottom: none !important;
+  }
+
+  .lume-topbar .brand-mark {
+    order: 1;
+    gap: 7px;
+  }
+
+  .lume-topbar .brand-title {
+    font-size: 15px;
+  }
+
+  .lume-topbar .topbar-actions {
+    order: 2;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .lume-topbar .win-divider,
+  .lume-topbar .win-ctrl-btn {
+    display: none !important;
+  }
+
+  .lume-topbar .status-whisper {
+    position: fixed;
+    left: 50%;
+    top: calc(106px + env(safe-area-inset-top, 0px));
+    transform: translateX(-50%);
+    z-index: 65;
+    max-width: calc(100vw - 32px);
+    padding: 6px 14px;
+    border-radius: 999px;
+    background: rgba(12, 14, 22, 0.84);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    backdrop-filter: blur(16px);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .lume-topbar .icon-pill {
+    height: 32px;
+    padding: 0 10px;
+    font-size: 12px;
+    gap: 5px;
+  }
+
+  .lume-topbar .space-compass {
+    order: 3;
+    position: relative !important;
+    left: auto !important;
+    top: auto !important;
+    transform: none !important;
+    width: 100% !important;
+    display: flex !important;
+    justify-content: space-between !important;
+    padding: 3px !important;
+    border-radius: 999px !important;
+  }
+
+  .lume-topbar .space-pill {
+    flex: 1 1 0;
+    justify-content: center;
+    padding: 6px 4px !important;
+    font-size: 12px !important;
+    white-space: nowrap;
+  }
+
+  /* 2. Portrait Main Stage Framing & Safe Areas */
+  .lume-stage {
+    padding: calc(102px + env(safe-area-inset-top, 0px)) 16px calc(132px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+
+  .lume-stage.zen-stage {
+    padding: calc(52px + env(safe-area-inset-top, 0px)) 16px calc(24px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+
+  .zen-exit-pill {
+    top: calc(14px + env(safe-area-inset-top, 0px)) !important;
+    max-width: calc(100vw - 28px);
+  }
+
+  /* Empty Gallery Portrait Card */
+  .empty-gallery,
+  .empty-gallery.empty-over-crystal {
+    padding: 26px 20px !important;
+    max-width: 100%;
+    text-align: center;
+  }
+
+  .empty-title {
+    font-size: 32px !important;
+  }
+
+  .empty-desc {
+    font-size: 13.5px !important;
+  }
+
+  .gallery-cta-row {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+  }
+
+  .gallery-cta-row .btn-gallery {
+    height: 40px;
+    padding: 0 18px;
+    font-size: 13px;
+  }
+
+  /* Space 1 · Prism Singularity Portrait: Upper 3D Crystal Showcase + Lower Track / Optical Poetry Lyrics */
+  .prism-hero-stage {
+    display: flex !important;
+    flex-direction: column-reverse !important;
+    align-items: stretch !important;
+    justify-content: flex-start !important;
+    width: 100% !important;
+    height: 100% !important;
+    padding: 0 !important;
+    gap: 4px !important;
+  }
+
+  .prism-hero-right {
+    flex: 0 0 37% !important;
+    min-height: 165px !important;
+    width: 100% !important;
+    pointer-events: none;
+  }
+
+  .prism-hero-left {
+    flex: 1 1 63% !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-height: 0 !important;
+    padding: 0 2px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: flex-end !important;
+  }
+
+  /* Space 2 · Liquid Vinyl Portrait: Upper Interactive 3D Platter + Lower Track / Optical Poetry Lyrics */
+  .editorial-stage {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    justify-content: flex-start !important;
+    width: 100% !important;
+    height: 100% !important;
+    padding: 0 !important;
+    gap: 4px !important;
+  }
+
+  .stage-left {
+    flex: 0 0 38% !important;
+    min-height: 175px !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    padding: 0 !important;
+  }
+
+  .vinyl-3d-stage-zone {
+    width: min(320px, 82vw) !important;
+    height: 100% !important;
+    min-height: 170px !important;
+    border-radius: 36px !important;
+  }
+
+  .vinyl-curate-btn {
+    opacity: 0.78 !important;
+    padding: 5px 10px !important;
+    font-size: 11px !important;
+  }
+
+  .stage-right {
+    flex: 1 1 62% !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-height: 0 !important;
+    padding: 0 2px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: flex-end !important;
+  }
+
+  /* Space 3 · Nebula & Space 4 · Monolith Portrait Proportions */
+  .nebula-stage,
+  .monolith-stage {
+    width: 100% !important;
+    height: 100% !important;
+    padding: 0 !important;
+  }
+
+  .nebula-cover-medallion {
+    width: 96px !important;
+    height: 96px !important;
+    border-radius: 20px !important;
+  }
+
+  .nebula-headline,
+  .monolith-poster-title {
+    font-size: clamp(24px, 6.8vw, 34px) !important;
+    max-width: 92vw;
+  }
+
+  .monolith-poster-cover {
+    width: min(216px, 30vh) !important;
+    height: min(216px, 30vh) !important;
+    border-radius: 18px !important;
+  }
+
+  .monolith-header-ribbon {
+    max-width: 100% !important;
+    padding: 6px 12px 6px 6px !important;
+    margin-bottom: 4px !important;
+  }
+
+  /* Portrait Placard & Mini Lyrics Header */
+  .exhibition-placard {
+    width: 100% !important;
+    max-width: 100% !important;
+    padding: 14px 14px 12px !important;
+    border-radius: 20px;
+    background: linear-gradient(180deg, rgba(10, 12, 19, 0.34) 0%, rgba(10, 12, 19, 0.56) 100%);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  .placard-meta-row {
+    flex-wrap: wrap;
+    gap: 6px !important;
+  }
+
+  .placard-title-lockup {
+    gap: 12px !important;
+  }
+
+  .prism-jewel-cover {
+    width: 62px !important;
+    height: 62px !important;
+    border-radius: 14px !important;
+    flex-shrink: 0;
+  }
+
+  .track-headline {
+    font-size: clamp(21px, 6vw, 28px) !important;
+    line-height: 1.18 !important;
+  }
+
+  .track-subline {
+    font-size: 13px !important;
+  }
+
+  .stage-lyrics-wrap {
+    height: 100% !important;
+    max-height: 100% !important;
+    min-height: 0 !important;
+  }
+
+  .lyrics-header-mini {
+    padding: 6px 8px !important;
+    margin-bottom: 4px !important;
+  }
+
+  .lyrics-mini-title {
+    font-size: 13.5px !important;
+  }
+
+  .lyrics-mini-artist {
+    font-size: 11.5px !important;
+  }
+
+  .mood-glass-popover {
+    position: fixed !important;
+    left: 14px !important;
+    right: 14px !important;
+    bottom: calc(136px + env(safe-area-inset-bottom, 0px)) !important;
+    top: auto !important;
+    width: auto !important;
+    max-width: none !important;
+    z-index: 80 !important;
+  }
+
+  /* 3. Thumb-First Portrait Transport Dock (No Desktop Volume Slider, Generous Touch Targets) */
+  .transport-dock {
+    left: 10px !important;
+    right: 10px !important;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px)) !important;
+    width: auto !important;
+    max-width: none !important;
+    transform: none !important;
+    padding: 0 !important;
+  }
+
+  .transport-glass {
+    width: 100% !important;
+    max-width: none !important;
+    padding: 10px 12px 11px !important;
+    border-radius: 22px !important;
+    gap: 8px !important;
+  }
+
+  .scrubber-row {
+    display: grid !important;
+    grid-template-columns: auto minmax(0, 1fr) auto !important;
+    align-items: center !important;
+    gap: 8px !important;
+    width: 100% !important;
+  }
+
+  .scrubber-row .time-mono {
+    font-size: 10.5px !important;
+    min-width: 32px !important;
+    flex-shrink: 0 !important;
+  }
+
+  .wave-scrubber {
+    height: 30px !important;
+    min-width: 0 !important;
+    width: 100% !important;
+    overflow: hidden !important;
+    touch-action: none;
+  }
+
+  .wave-bars-row {
+    gap: 1.5px !important;
+    width: 100% !important;
+  }
+
+  .wave-bar {
+    flex: 1 1 0 !important;
+    min-width: 1px !important;
+    max-width: 3px !important;
+  }
+
+  .volume-desktop-only {
+    display: none !important;
+  }
+
+  .controls-row {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 4px !important;
+    width: 100% !important;
+  }
+
+  .controls-left {
+    justify-content: flex-start !important;
+    gap: 1px !important;
+    flex-shrink: 0;
+  }
+
+  .controls-center {
+    justify-content: center !important;
+    gap: 6px !important;
+    flex-shrink: 0;
+  }
+
+  .controls-right {
+    justify-content: flex-end !important;
+    gap: 4px !important;
+    flex-shrink: 0;
+  }
+
+  .controls-row .icon-btn.dock-ghost {
+    width: 31px !important;
+    height: 34px !important;
+  }
+
+  .play-orb {
+    width: 44px !important;
+    height: 44px !important;
+  }
+
+  .halo-launch-btn {
+    height: 32px !important;
+    padding: 0 9px !important;
+    font-size: 11.5px !important;
+    gap: 4px !important;
+    white-space: nowrap;
+  }
+
+  /* 4. Mobile Bottom-Sheet Glass Drawers (Library / Sync / Halo Settings) */
+  .glass-drawer {
+    top: auto !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    height: auto !important;
+    max-height: 82dvh !important;
+    border-radius: 24px 24px 0 0 !important;
+    border-left: none !important;
+    border-right: none !important;
+    border-bottom: none !important;
+    padding-bottom: env(safe-area-inset-bottom, 0px) !important;
+    animation: mobileSheetSlideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1) both !important;
+  }
+
+  .glass-drawer::after {
+    content: "";
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 38px;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.24);
+    pointer-events: none;
+    z-index: 6;
+  }
+
+  .glass-drawer .drawer-head.compact-head {
+    padding-top: 20px !important;
+  }
+
+  .drawer-body.compact-body {
+    max-height: calc(82dvh - 64px);
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Always show touch-accessible track actions on mobile (no hover trap!) */
+  .track-row.clean-row {
+    padding: 10px 8px !important;
+  }
+
+  .track-row-rest {
+    display: none !important;
+  }
+
+  .track-row-actions {
+    opacity: 1 !important;
+    pointer-events: auto !important;
+    transform: none !important;
+    position: static !important;
+    background: transparent !important;
+    gap: 2px !important;
+  }
+
+  /* 5. Portrait Metadata Studio Modal */
+  .studio-modal {
+    width: calc(100vw - 16px) !important;
+    max-width: 100% !important;
+    max-height: 88dvh !important;
+    border-radius: 22px !important;
+  }
+
+  .stage-toast.placement-stage {
+    top: calc(104px + env(safe-area-inset-top, 0px)) !important;
+    max-width: calc(100vw - 24px) !important;
+  }
+}

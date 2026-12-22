@@ -195,3 +195,10 @@ export interface LibrarySnapshot {
   watched_folders: string[];
   halo_config: HaloConfig;
 }
+
+export interface PlatformInfo {
+  os: string;
+  is_mobile: boolean;
+  overlay_permission: boolean;
+  audio_permission: boolean;
+}

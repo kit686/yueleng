@@ -10,6 +10,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Smartphone,
   Trash2,
   X,
 } from "lucide-react";
@@ -28,10 +29,12 @@ interface LibraryDrawerProps {
   isPlaying: boolean;
   watchedFolders: string[];
   batchEnriching: boolean;
+  isMobile?: boolean;
   onClose: () => void;
   onPlayTrack: (trackId: string, queue: string[]) => void;
   onImportFiles: () => void;
   onImportFolder: () => void;
+  onScanPhoneMusic?: () => void;
   onRescanFolders: () => void;
   onBatchEnrich: () => void;
   onOpenTrackStudio: (trackId: string) => void;
@@ -52,10 +55,12 @@ export function LibraryDrawer({
   isPlaying,
   watchedFolders,
   batchEnriching,
+  isMobile = false,
   onClose,
   onPlayTrack,
   onImportFiles,
   onImportFolder,
+  onScanPhoneMusic,
   onRescanFolders,
   onBatchEnrich,
   onOpenTrackStudio,
@@ -152,9 +157,15 @@ export function LibraryDrawer({
             <button className="icon-btn" onClick={onImportFiles} title="导入本地音频">
               <Plus size={16} strokeWidth={1.75} />
             </button>
-            <button className="icon-btn" onClick={onImportFolder} title="导入音乐文件夹">
-              <FolderPlus size={15} strokeWidth={1.7} />
-            </button>
+            {isMobile && onScanPhoneMusic ? (
+              <button className="icon-btn" onClick={onScanPhoneMusic} title="扫描手机音乐目录">
+                <Smartphone size={15} strokeWidth={1.7} />
+              </button>
+            ) : (
+              <button className="icon-btn" onClick={onImportFolder} title="导入音乐文件夹">
+                <FolderPlus size={15} strokeWidth={1.7} />
+              </button>
+            )}
             {tracks.length > 0 && (
               <button
                 className="icon-btn"
@@ -269,9 +280,20 @@ export function LibraryDrawer({
               <div className="drawer-empty-state">
                 <div>{tracks.length === 0 ? "暂无曲目" : "无匹配结果"}</div>
                 {tracks.length === 0 && (
-                  <button className="btn-gallery" style={{ height: 34 }} onClick={onImportFiles}>
-                    导入本地音频
-                  </button>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
+                    {isMobile && onScanPhoneMusic && (
+                      <button className="btn-gallery" style={{ height: 34 }} onClick={onScanPhoneMusic}>
+                        扫描手机音乐
+                      </button>
+                    )}
+                    <button
+                      className={`btn-gallery ${isMobile ? "subtle" : ""}`}
+                      style={{ height: 34 }}
+                      onClick={onImportFiles}
+                    >
+                      导入本地音频
+                    </button>
+                  </div>
                 )}
               </div>
             ) : (

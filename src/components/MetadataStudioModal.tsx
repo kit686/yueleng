@@ -21,6 +21,7 @@ interface MetadataStudioModalProps {
   track: Track;
   coverUrl: string | null;
   initialTab?: "match" | "cover" | "lyrics";
+  isMobile?: boolean;
   onClose: () => void;
   onNotice: (msg: string) => void;
 }
@@ -41,6 +42,7 @@ export function MetadataStudioModal({
   track,
   coverUrl,
   initialTab = "match",
+  isMobile = false,
   onClose,
   onNotice,
 }: MetadataStudioModalProps) {
@@ -147,7 +149,7 @@ export function MetadataStudioModal({
 
   const handlePickLocalCover = async () => {
     try {
-      const updated = await api.pickAndSetTrackCover(track.id);
+      const updated = await api.pickAndSetTrackCover(track.id, isMobile);
       if (updated) {
         setFeedback("已替换为本地封面并提取主题色板");
         onNotice("封面已更新");
@@ -165,7 +167,7 @@ export function MetadataStudioModal({
 
   const handleImportLrcFile = async () => {
     try {
-      const updated = await api.pickAndImportLyrics(track.id);
+      const updated = await api.pickAndImportLyrics(track.id, isMobile);
       if (updated) {
         setFeedback(`已导入 ${updated.lyrics.length} 行歌词`);
         onNotice("歌词文件已导入");

@@ -27,6 +27,7 @@ interface GlassControlsProps {
   telemetryRef: React.MutableRefObject<AudioTelemetry>;
   showLyrics: boolean;
   zenMode: boolean;
+  isMobile?: boolean;
   onToggleLyrics: () => void;
   onToggleZen: () => void;
   onToggleFavorite: () => void;
@@ -56,6 +57,7 @@ export function GlassControls({
   telemetryRef,
   showLyrics,
   zenMode,
+  isMobile = false,
   onToggleLyrics,
   onToggleZen,
   onToggleFavorite,
@@ -301,7 +303,7 @@ export function GlassControls({
 
           <div className="controls-right">
             <button
-              className="icon-btn dock-ghost"
+              className="icon-btn dock-ghost volume-desktop-only"
               onClick={() => onVolume(playback.volume > 0.01 ? 0 : 0.85)}
               title="静音切换"
             >
@@ -312,9 +314,9 @@ export function GlassControls({
               )}
             </button>
 
-            {/* Custom Minimalist Frosted Volume Bar */}
+            {/* Custom Minimalist Frosted Volume Bar (Desktop only; mobile uses physical volume keys) */}
             <div
-              className="liquid-volume-bar"
+              className="liquid-volume-bar volume-desktop-only"
               role="slider"
               aria-label="音量"
               aria-valuemin={0}
@@ -344,10 +346,10 @@ export function GlassControls({
             <button
               className="halo-launch-btn"
               onClick={onEnterHalo}
-              title="最小化并立即点亮屏幕四周声纹光圈 (快捷键 Ctrl+Alt+L)"
+              title={isMobile ? "立即点亮系统四周边缘光圈" : "最小化并立即点亮屏幕四周声纹光圈 (快捷键 Ctrl+Alt+L)"}
             >
               <HaloRingIcon size={14} />
-              <span>沉浸光圈</span>
+              <span className="halo-launch-label">{isMobile ? "光圈" : "沉浸光圈"}</span>
             </button>
           </div>
         </div>

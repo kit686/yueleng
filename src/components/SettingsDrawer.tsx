@@ -20,6 +20,9 @@ interface SettingsDrawerProps {
   currentTrack: Track | null;
   haloActive: boolean;
   suppressedReason: string | null;
+  isMobile?: boolean;
+  overlayPermission?: boolean;
+  onRequestOverlayPermission?: () => void;
   onClose: () => void;
   onChangeConfig: (next: HaloConfig) => void;
   onSelectAudioDevice: (deviceName: string | null) => void;
@@ -47,6 +50,9 @@ export function SettingsDrawer({
   currentTrack,
   haloActive,
   suppressedReason,
+  isMobile = false,
+  overlayPermission = true,
+  onRequestOverlayPermission,
   onClose,
   onChangeConfig,
   onSelectAudioDevice,
@@ -85,12 +91,34 @@ export function SettingsDrawer({
               <button
                 className="halo-launch-btn"
                 onClick={onToggleHaloNow}
-                title="全局快捷键 Ctrl+Alt+L"
+                title={isMobile ? "切换屏幕四周系统声纹光圈" : "全局快捷键 Ctrl+Alt+L"}
               >
                 <HaloRingIcon size={13} />
                 <span>{haloActive ? "收起" : "预览"}</span>
               </button>
             </div>
+
+            {isMobile && (
+              <div className="ios-row">
+                <div>
+                  <div className="ios-label">悬浮窗权限</div>
+                  <div className="ios-sub">
+                    {overlayPermission ? "已授权 · 切后台自动贴合圆角边缘亮起" : "跨应用显示声纹光圈需开启悬浮窗"}
+                  </div>
+                </div>
+                {overlayPermission ? (
+                  <span className="perm-granted-badge">已开启</span>
+                ) : (
+                  <button
+                    className="btn-gallery subtle"
+                    style={{ height: 30, padding: "0 12px", fontSize: 12 }}
+                    onClick={onRequestOverlayPermission}
+                  >
+                    去授权
+                  </button>
+                )}
+              </div>
+            )}
 
             <div className="ios-row">
               <span className="ios-label">形态</span>
@@ -197,7 +225,7 @@ export function SettingsDrawer({
 
           {/* Group 3: System & Behavior (Clean Single-Line Apple Settings Rows) */}
           <div className="ios-group">
-            {audioDevices.length > 0 && (
+            {!isMobile && audioDevices.length > 0 && (
               <div className="ios-row">
                 <span className="ios-label">输出设备</span>
                 <select
@@ -215,22 +243,24 @@ export function SettingsDrawer({
               </div>
             )}
 
-            <div className="ios-row">
-              <span className="ios-label">显示屏幕</span>
-              <select
-                className="ios-inline-select"
-                value={config.monitor_mode}
-                onChange={(e) => patch({ monitor_mode: e.target.value })}
-              >
-                <option value="primary">主显示器</option>
-                <option value="all">全部显示器</option>
-                {monitors.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {!isMobile && (
+              <div className="ios-row">
+                <span className="ios-label">显示屏幕</span>
+                <select
+                  className="ios-inline-select"
+                  value={config.monitor_mode}
+                  onChange={(e) => patch({ monitor_mode: e.target.value })}
+                >
+                  <option value="primary">主显示器</option>
+                  <option value="all">全部显示器</option>
+                  {monitors.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div className="ios-row">
               <span className="ios-label">切后台自动开启</span>
@@ -241,23 +271,27 @@ export function SettingsDrawer({
               />
             </div>
 
-            <div className="ios-row">
-              <span className="ios-label">全屏自动隐藏</span>
-              <button
-                className={`toggle-switch ${config.avoid_fullscreen ? "on" : ""}`}
-                onClick={() => patch({ avoid_fullscreen: !config.avoid_fullscreen })}
-                aria-label="全屏自动隐藏"
-              />
-            </div>
+            {!isMobile && (
+              <div className="ios-row">
+                <span className="ios-label">全屏自动隐藏</span>
+                <button
+                  className={`toggle-switch ${config.avoid_fullscreen ? "on" : ""}`}
+                  onClick={() => patch({ avoid_fullscreen: !config.avoid_fullscreen })}
+                  aria-label="全屏自动隐藏"
+                />
+              </div>
+            )}
 
-            <div className="ios-row">
-              <span className="ios-label">防录屏捕获</span>
-              <button
-                className={`toggle-switch ${config.exclude_from_capture ? "on" : ""}`}
-                onClick={() => patch({ exclude_from_capture: !config.exclude_from_capture })}
-                aria-label="防录屏捕获"
-              />
-            </div>
+            {!isMobile && (
+              <div className="ios-row">
+                <span className="ios-label">防录屏捕获</span>
+                <button
+                  className={`toggle-switch ${config.exclude_from_capture ? "on" : ""}`}
+                  onClick={() => patch({ exclude_from_capture: !config.exclude_from_capture })}
+                  aria-label="防录屏捕获"
+                />
+              </div>
+            )}
 
             <div className="ios-row">
               <span className="ios-label">切歌浮窗提示</span>
@@ -268,14 +302,16 @@ export function SettingsDrawer({
               />
             </div>
 
-            <div className="ios-row">
-              <span className="ios-label">电池省电降帧</span>
-              <button
-                className={`toggle-switch ${config.adaptive_fps ? "on" : ""}`}
-                onClick={() => patch({ adaptive_fps: !config.adaptive_fps })}
-                aria-label="电池省电降帧"
-              />
-            </div>
+            {!isMobile && (
+              <div className="ios-row">
+                <span className="ios-label">电池省电降帧</span>
+                <button
+                  className={`toggle-switch ${config.adaptive_fps ? "on" : ""}`}
+                  onClick={() => patch({ adaptive_fps: !config.adaptive_fps })}
+                  aria-label="电池省电降帧"
+                />
+              </div>
+            )}
 
             <div className="ios-row">
               <span className="ios-label">自动匹配封面与歌词</span>

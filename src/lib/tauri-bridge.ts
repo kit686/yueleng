@@ -15,6 +15,7 @@ import type {
   PaletteColors,
   PlaybackMode,
   PlaybackState,
+  PlatformInfo,
   Playlist,
   SyncStatus,
   Track,
@@ -24,6 +25,51 @@ import { DEFAULT_PALETTES } from "./palettes";
 
 export const isTauriRuntime = (): boolean =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+function readFileAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const res = typeof reader.result === "string" ? reader.result : "";
+      const commaIdx = res.indexOf(",");
+      resolve(commaIdx >= 0 ? res.slice(commaIdx + 1) : res);
+    };
+    reader.onerror = () => reject(new Error("读取文件失败"));
+    reader.readAsDataURL(file);
+  });
+}
+
+function openBrowserFilePicker(accept: string, multiple: boolean): Promise<File[]> {
+  return new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = accept;
+    input.multiple = multiple;
+    input.style.position = "fixed";
+    input.style.left = "-9999px";
+    input.style.opacity = "0";
+    document.body.appendChild(input);
+
+    let settled = false;
+    const finish = (files: File[]) => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener("focus", onFocus);
+      input.remove();
+      resolve(files);
+    };
+    const onFocus = () => {
+      window.setTimeout(() => {
+        if (!settled) finish(Array.from(input.files ?? []));
+      }, 450);
+    };
+
+    input.addEventListener("change", () => finish(Array.from(input.files ?? [])));
+    input.addEventListener("cancel", () => finish([]));
+    window.addEventListener("focus", onFocus);
+    input.click();
+  });
+}
 
 export const DEFAULT_HALO_CONFIG: HaloConfig = {
   auto_background: true,
@@ -52,6 +98,34 @@ export const DEFAULT_PLAYBACK_STATE: PlaybackState = {
 };
 
 export const api = {
+  async getPlatformInfo(): Promise<PlatformInfo> {
+    if (!isTauriRuntime()) {
+      const isNarrow = typeof window !== "undefined" && window.innerWidth <= 768;
+      return {
+        os: isNarrow ? "android" : "windows",
+        is_mobile: isNarrow,
+        overlay_permission: true,
+        audio_permission: true,
+      };
+    }
+    return invoke<PlatformInfo>("get_platform_info");
+  },
+
+  async requestAndroidPermissions(kind: "overlay" | "audio"): Promise<boolean> {
+    if (!isTauriRuntime()) return false;
+    return invoke<boolean>("request_android_permissions", { kind });
+  },
+
+  async scanAndroidMusic(): Promise<Track[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<Track[]>("scan_android_music");
+  },
+
+  async pullFromLanPeer(peerUrl: string): Promise<number> {
+    if (!isTauriRuntime()) return 0;
+    return invoke<number>("pull_from_lan_peer_cmd", { peerUrl });
+  },
+
   async getLibrary(): Promise<LibrarySnapshot> {
     if (!isTauriRuntime()) {
       return {
@@ -70,8 +144,25 @@ export const api = {
     return invoke<MoodPalette[]>("get_palettes");
   },
 
-  async pickAndImportFiles(): Promise<Track[]> {
+  async pickAndImportFiles(isMobile = false): Promise<Track[]> {
     if (!isTauriRuntime()) return [];
+    if (isMobile) {
+      const files = await openBrowserFilePicker(
+        "audio/*,.mp3,.flac,.wav,.m4a,.aac,.ogg,.opus",
+        true,
+      );
+      if (files.length === 0) return [];
+      const allMatched: Track[] = [];
+      for (const f of files) {
+        const b64 = await readFileAsBase64(f);
+        const matched = await invoke<Track[]>("import_audio_bytes", {
+          filename: f.name,
+          dataBase64: b64,
+        });
+        allMatched.push(...matched);
+      }
+      return allMatched;
+    }
     const selected = await open({
       multiple: true,
       title: "选择音频文件导入乐棱",
@@ -189,8 +280,14 @@ export const api = {
     });
   },
 
-  async pickAndSetTrackCover(trackId: string): Promise<Track | null> {
+  async pickAndSetTrackCover(trackId: string, isMobile = false): Promise<Track | null> {
     if (!isTauriRuntime()) return null;
+    if (isMobile) {
+      const files = await openBrowserFilePicker("image/*", false);
+      if (files.length === 0) return null;
+      const b64 = await readFileAsBase64(files[0]);
+      return invoke<Track>("import_cover_bytes", { trackId, dataBase64: b64 });
+    }
     const selected = await open({
       multiple: false,
       title: "选择曲目封面图片",
@@ -205,8 +302,14 @@ export const api = {
     return invoke<Track>("set_track_cover_file", { trackId, imagePath });
   },
 
-  async pickAndImportLyrics(trackId: string): Promise<Track | null> {
+  async pickAndImportLyrics(trackId: string, isMobile = false): Promise<Track | null> {
     if (!isTauriRuntime()) return null;
+    if (isMobile) {
+      const files = await openBrowserFilePicker(".lrc,.txt,text/plain", false);
+      if (files.length === 0) return null;
+      const rawLrc = await files[0].text();
+      return invoke<Track | null>("update_track_lyrics_text", { trackId, rawLrc });
+    }
     const selected = await open({
       multiple: false,
       title: "导入 LRC 歌词文件",
@@ -441,15 +544,21 @@ export const api = {
     onDrop: (paths: string[]) => void;
   }): Promise<UnlistenFn> {
     if (!isTauriRuntime()) return Promise.resolve(() => {});
-    return getCurrentWindow().onDragDropEvent((event) => {
-      if (event.payload.type === "enter" || event.payload.type === "over") {
-        handlers.onEnter?.();
-      } else if (event.payload.type === "leave") {
-        handlers.onLeave?.();
-      } else if (event.payload.type === "drop") {
-        handlers.onLeave?.();
-        handlers.onDrop(event.payload.paths);
-      }
-    });
+    try {
+      return getCurrentWindow()
+        .onDragDropEvent((event) => {
+          if (event.payload.type === "enter" || event.payload.type === "over") {
+            handlers.onEnter?.();
+          } else if (event.payload.type === "leave") {
+            handlers.onLeave?.();
+          } else if (event.payload.type === "drop") {
+            handlers.onLeave?.();
+            handlers.onDrop(event.payload.paths);
+          }
+        })
+        .catch(() => () => {});
+    } catch {
+      return Promise.resolve(() => {});
+    }
   },
 };
