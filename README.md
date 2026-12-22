@@ -1,6 +1,6 @@
 # 乐棱（Yueleng）
 
-> **现代美术馆光影沉浸式本地音乐播放器 · Windows & Android 双端 v1.0.0**
+> **现代美术馆光影沉浸式本地音乐播放器 · Windows & Android 双端 v1.0.1**
 
 基于 **Tauri v2 + Rust + WebGL2 / OpenGL ES 3.0** 打造的高审美本地音乐播放器，内置 4 个实时音频驱动的 WebGL2 光学艺术空间、诗意歌词舞台（Optical Poetry 4.0）、系统级透明穿透边缘声纹光圈，以及零云端局域网跨设备互传。
 
@@ -34,12 +34,12 @@
 
 ---
 
-## 下载与安装（v1.0.0）
+## 下载与安装（最新 v1.0.1）
 
-请前往本仓库 [Releases](../../releases) 页面下载对应安装包：
-- **Windows x64 安装版**：`Yueleng-v1.0.0-windows-x64-setup.exe`（中文向导安装，内置 `WebView2Loader.dll`）
-- **Windows x64 绿色便携版**：`Yueleng-v1.0.0-windows-x64-portable.zip`（解压后双击 `乐棱.exe` 即用）
-- **Android arm64-v8a 安装包**：`Yueleng-v1.0.0-android-arm64.apk`（Android 7.0+，如需后台跨应用边缘光圈请在「光圈」设置中授予悬浮窗权限）
+请前往本仓库 [Releases（最新版）](https://github.com/kit686/yueleng/releases/latest) 页面下载对应安装包：
+- **Windows x64 安装版**：`Yueleng-v1.0.1-windows-x64-setup.exe`（中文向导安装，内置 `WebView2Loader.dll`）
+- **Windows x64 绿色便携版**：`Yueleng-v1.0.1-windows-x64-portable.zip`（解压后双击 `乐棱.exe` 即用）
+- **Android arm64-v8a 安装包**：`Yueleng-v1.0.1-android-arm64.apk`（Android 7.0+，16KB 页对齐适配 Android 15/16；如需后台跨应用边缘光圈请在「光圈」设置中授予悬浮窗权限）
 
 ---
 

@@ -1,7 +1,7 @@
 # 乐棱（Yueleng）项目交接文档
 
 > 最后更新：2026-12-22  
-> 当前最新稳定基线：`main` 分支（v1.0.0 Windows + Android 双端初版；历史早期基线标签 `v3.1-stable` 位于 `6b448c0`）  
+> 当前最新稳定基线：`main` 分支（`v1.0.1` Windows + Android 双端发布版，GitHub Releases 分发：`https://github.com/kit686/yueleng/releases`；历史早期基线标签 `v3.1-stable` 位于 `6b448c0`）  
 > 工作目录：`c:\Users\35902\Desktop\agent项目\音乐播放器`
 
 ---
@@ -32,6 +32,7 @@
 - **后续开发硬性要求**：
   - 每次做视觉、着色器或较大功能改动前，确认工作区干净，**小步修改、验证（`pnpm build` + WebGL2 无报错检查）通过后立刻 `git commit`**。
   - 若需要尝试激进的视觉/Shader 方案，先切临时分支或先打 commit 存档，确保用户随时可回退（`git reset --hard <hash>` 或 `git checkout v3.1-stable`）。
+  - **GitHub 持续发版铁律（用户硬性要求）**：本软件直接通过 GitHub Releases（`https://github.com/kit686/yueleng/releases`）对外提供下载与宣传。**以后每次修复 Bug 或完成功能迭代后，必须递增版本号（`package.json`、`Cargo.toml`、`src-tauri/tauri.conf.json`），重新打包并通过校验的 Windows（NSIS 安装包 + 便携版 ZIP）与 Android（签名 arm64 APK + 16KB 页对齐 + `libc++_shared` 校验）双端安装包，连同 `SHA256SUMS.txt` 一起打 Git Tag、推送至 `origin/main` 并发布新的 GitHub Release（标记为 Latest）**。
 
 ---
 
@@ -108,16 +109,16 @@
 
 ---
 
-## 6. 当前进度与 v1.0.0 发布状态
+## 6. 当前进度与发布状态
 
-- **v1.0.0 双端初版已完成构建与校验**：
-  - **Windows x64**：NSIS 中文安装程序（`Yueleng-v1.0.0-windows-x64-setup.exe`，内置 `WebView2Loader.dll`，无多余 MinGW 运行时依赖）+ 绿色免安装便携压缩包（`Yueleng-v1.0.0-windows-x64-portable.zip`），桌面端四大光学空间视觉、Optical Poetry 4.0 歌词与纯享逻辑与 `8aa8bb4` 基线完全一致。
-  - **Android arm64-v8a**：已签名正式 APK（`Yueleng-v1.0.0-android-arm64.apk`，约 28.4 MB），包含：
-    - 完整 `lume-core` + `Oboe/cpal` 音频解码与 64 频段 FFT + `rustls-tls` 网络栈；
-    - 四大 WebGL2 空间竖屏专属构图（`aspect < 0.92` 隔离，零影响桌面端）+ 移动端刘海/手势安全区 + 单手触控底栏 + 底部圆角 Sheet 抽屉；
-    - 手机音乐目录一键扫描 + 系统文件选择器音频/封面/歌词导入 + 直连电脑版局域网一键拉取同步；
-    - 原生 Kotlin 跨应用系统级 OpenGL ES 3.0 边缘光圈悬浮窗（`android-native/`：`EdgeHaloOverlayService` + 物理屏幕圆角适配）、前台锁屏媒体播控服务（`PlaybackForegroundService`）与下拉快捷磁贴（`EdgeHaloTileService`）。
-  - **本地发布归档目录**：`release/v1.0.0/`（已在 `.gitignore` 中忽略，安装包通过 GitHub Releases 分发）。
+- **v1.0.1 双端修复版（最新 Release）**：
+  - 修复歌词「声学自动对齐进度」点击无效问题（升级 Mid/Side 立体声二阶 Butterworth Biquad 人声分离 + `±25s` 粗精两级加权 Pearson 互相关对齐，修正 LRC 标签回写偏移符号，补充立体声回归单测）。
+  - 修复多行歌词（两行及以上）蓝光在上下两行同时右移问题（保留 Optical Poetry 4.0 全部视觉基因，改为单变量 `--line-sweep-num` + 纯 CSS `calc()` 逐词/逐字按阅读顺序流光扫过）。
+  - 修复 Android 端启动即闪退问题（为 `cpal` 启用 `oboe-shared-stdcxx` 正确链接 `libc++_shared.so`、开启 `aarch64-linux-android` 16KB ELF 页对齐、Android 音频流延迟初始化 + `catch_unwind` 防护、Android 14+ `RECEIVER_NOT_EXPORTED` 合规加固）。
+- **v1.0.0 双端初版基线**：
+  - **Windows x64**：NSIS 中文安装程序 + 绿色免安装便携压缩包（内置 `WebView2Loader.dll`，无多余 MinGW 运行时依赖）。
+  - **Android arm64-v8a**：已签名正式 APK，含完整 `lume-core` + `Oboe/cpal` 音频解码与 64 频段 FFT + `rustls-tls`、四大 WebGL2 空间竖屏专属构图、本地音乐扫描/文件导入/局域网直连拉取，以及原生 Kotlin OpenGL ES 3.0 系统级边缘光圈悬浮窗（`android-native/`）、前台锁屏播控服务与下拉快捷磁贴。
+  - **本地发布归档目录**：`release/vX.Y.Z/`（已在 `.gitignore` 中忽略，安装包统一通过 GitHub Releases 分发）。
 - **后续迭代建议（v1.1+）**：
   - 按真实安卓机型实测反馈微调悬浮窗圆角贴合与各厂商后台保活引导；
   - 清理遗留未用旧前端组件（`LiquidVinylDeck.tsx`、`FluidBackdrop.tsx`、`fluidStage.ts`、`ArtworkFrame.tsx`）并去重 `theme.css`。
