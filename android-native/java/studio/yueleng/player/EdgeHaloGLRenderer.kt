@@ -3,24 +3,22 @@ package studio.yueleng.player
 import android.app.KeyguardManager
 import android.content.Context
 import android.opengl.GLES30
-import android.opengl.GLSurfaceView
 import android.os.PowerManager
 import android.os.SystemClock
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
-import javax.microedition.khronos.egl.EGLConfig
-import javax.microedition.khronos.opengles.GL10
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
 /**
  * Native OpenGL ES 3.0 renderer for 乐棱 Android System-Wide Edge Halo Overlay.
- * Runs the exact GLSL ES 300 directional prismatic perimeter halo shader from desktop
- * (`src/shaders/edgeHalo.ts`) plus physical Android display rounded-corner radius (`u_cornerRadius`).
+ * Runs the GLSL ES 300 directional prismatic perimeter halo shader synced with desktop
+ * (`src/shaders/edgeHalo.ts`), using real Rust PCM-tap beat kicks (`beatKick`) and a true
+ * perceptual intensity curve (`0.05..1.0`) plus physical display rounded-corner radius.
  */
-class EdgeHaloGLRenderer(private val context: Context) : GLSurfaceView.Renderer {
+class EdgeHaloGLRenderer(private val context: Context) {
     private val keyguardManager = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
     private val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
 
@@ -62,7 +60,7 @@ class EdgeHaloGLRenderer(private val context: Context) : GLSurfaceView.Renderer 
     private var subCeil = 0.35f
     private var beatImpulse = 0f
 
-    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+    fun onSurfaceCreated() {
         GLES30.glClearColor(0f, 0f, 0f, 0f)
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glDisable(GLES30.GL_BLEND)
@@ -116,16 +114,25 @@ class EdgeHaloGLRenderer(private val context: Context) : GLSurfaceView.Renderer 
         lastFrameMs = startTimeMs
     }
 
-    override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) {
+    fun onSurfaceChanged(w: Int, h: Int) {
         width = max(1, w)
         height = max(1, h)
         GLES30.glViewport(0, 0, width, height)
     }
 
-    override fun onDrawFrame(gl: GL10?) {
+    fun release() {
+        if (program != 0) {
+            GLES30.glDeleteProgram(program)
+            program = 0
+        }
+        quadBuffer = null
+    }
+
+    /** Returns true if an active visible frame was rendered, false when fully faded out. */
+    fun onDrawFrame(): Boolean {
         GLES30.glClearColor(0f, 0f, 0f, 0f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
-        if (program == 0 || quadBuffer == null) return
+        if (program == 0 || quadBuffer == null) return false
 
         val now = SystemClock.uptimeMillis()
         val dt = ((now - lastFrameMs) * 0.001f).coerceIn(0.004f, 0.05f)
@@ -137,18 +144,18 @@ class EdgeHaloGLRenderer(private val context: Context) : GLSurfaceView.Renderer 
         val wantVisible = EdgeHaloTelemetryState.targetVisible && !isLocked && isInteractive
         val targetOp = if (wantVisible) 1.0f else 0.0f
         currentOpacity += (targetOp - currentOpacity) * min(1f, dt * 6.5f)
-        if (currentOpacity < 0.003f) return
+        if (currentOpacity < 0.003f) return false
 
         EdgeHaloTelemetryState.copyInto(rawSpec, pri, sec, acc)
         val playing = EdgeHaloTelemetryState.isPlaying
 
         for (i in 0 until 64) {
             val raw = rawSpec[i]
-            val idleBreath = if (playing) 0f else (0.05f + 0.035f * sin(t * 1.4 + i * 0.28).toFloat())
+            val idleBreath = if (playing) 0f else (0.045f + 0.03f * sin(t * 1.4 + i * 0.28).toFloat())
             renderSpec[i] = max(raw, idleBreath)
         }
 
-        // Exact sub-bass spectral-flux kick detector mirroring desktop HaloOverlayApp.tsx
+        // Low-latency beat lock: prioritize exact Rust PCM-tap beatKick + snappy sub-bass flux
         var subSum = 0f
         var subMax = 0f
         for (i in 0 until 7) {
@@ -157,23 +164,27 @@ class EdgeHaloGLRenderer(private val context: Context) : GLSurfaceView.Renderer 
             if (v > subMax) subMax = v
         }
         val subRaw = (subSum / 7f) * 0.55f + subMax * 0.45f
-        subCeil = max(0.22f, max(subRaw, subCeil - dt * 0.08f))
-        val subNorm = min(1f, subRaw / max(subCeil * 0.92f, 0.18f))
-        subAvg += (subNorm - subAvg) * min(1f, dt * 2.2f)
-        val subDelta = max(0f, subNorm - subAvg - 0.012f)
+        subCeil = max(0.22f, max(subRaw, subCeil - dt * 0.09f))
+        val subNorm = min(1f, subRaw / max(subCeil * 0.90f, 0.18f))
+        subAvg += (subNorm - subAvg) * min(1f, dt * 2.6f)
+        val subDelta = max(0f, subNorm - subAvg - 0.015f)
         val subFlux = max(0f, subNorm - subPrev)
         subPrev = subNorm
 
         if (playing) {
-            val trigger = subDelta * 3.8f + subFlux * 4.6f
-            if (trigger > 0.08f) {
-                beatImpulse = min(1f, max(beatImpulse, trigger * 1.35f))
+            val rustKick = EdgeHaloTelemetryState.beatKick.coerceIn(0f, 1f)
+            val rustSnare = EdgeHaloTelemetryState.snareSnap.coerceIn(0f, 1f)
+            val localTrigger = (subDelta * 3.0f + subFlux * 3.8f) * 0.85f
+            val combinedKick = max(rustKick * 1.08f + rustSnare * 0.22f, localTrigger)
+            if (combinedKick > 0.09f) {
+                beatImpulse = min(1f, max(beatImpulse, combinedKick))
             }
         }
-        beatImpulse = max(0f, beatImpulse - dt * 2.8f)
+        // Crisp 240ms decay so fast EDM / hip-hop kicks pop cleanly instead of smearing
+        beatImpulse = max(0f, beatImpulse - dt * 4.2f)
 
         val dynBass = if (playing) {
-            min(1f, max(EdgeHaloTelemetryState.bass * 1.25f, subNorm * 0.92f))
+            min(1f, max(EdgeHaloTelemetryState.bass * 1.18f, subNorm * 0.88f))
         } else {
             EdgeHaloTelemetryState.bass
         }
@@ -195,7 +206,7 @@ class EdgeHaloGLRenderer(private val context: Context) : GLSurfaceView.Renderer 
         GLES30.glUniform1f(uTrebleLoc, EdgeHaloTelemetryState.treble)
         GLES30.glUniform1f(uBloomLoc, EdgeHaloTelemetryState.bloom)
         GLES30.glUniform1f(uBeatLoc, beatImpulse)
-        GLES30.glUniform1f(uIntensityLoc, EdgeHaloTelemetryState.intensity)
+        GLES30.glUniform1f(uIntensityLoc, EdgeHaloTelemetryState.intensity.coerceIn(0.05f, 1.0f))
         GLES30.glUniform1f(uOpacityLoc, currentOpacity)
         GLES30.glUniform1f(uStyleLoc, EdgeHaloTelemetryState.style)
         GLES30.glUniform1f(uCornerRadiusLoc, cornerR)
@@ -203,6 +214,7 @@ class EdgeHaloGLRenderer(private val context: Context) : GLSurfaceView.Renderer 
 
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 6)
         GLES30.glDisableVertexAttribArray(aPosLoc)
+        return true
     }
 
     private fun compileShader(type: Int, src: String): Int {
@@ -316,6 +328,11 @@ void main() {
   vec2 halfRes = u_res * 0.5;
   vec2 centered = px - halfRes;
 
+  float intNorm = clamp(u_intensity, 0.0, 1.0);
+  // True perceptual brightness & reach curves: 5% is whisper-soft, 60% balanced, 100% vivid
+  float intGain = pow(max(intNorm, 0.0001), 1.38);
+  float widthGain = mix(0.26, 1.0, pow(max(intNorm, 0.0001), 0.72));
+
   // Adapt halo stroke scale smoothly to mobile high-DPI displays
   float scaleFactor = clamp(min(u_res.x, u_res.y) / 1080.0, 0.72, 1.45);
   float cornerR = u_cornerRadius > 4.0 ? u_cornerRadius : min(u_res.x, u_res.y) * 0.068;
@@ -326,8 +343,8 @@ void main() {
   bool isPrism = u_style > 0.5 && u_style <= 1.5;
 
   float maxReach = isRazor
-    ? (mix(22.0, 44.0, u_intensity) + u_bass * 12.0)
-    : (mix(84.0, 178.0, u_intensity) + u_bass * 44.0);
+    ? (mix(10.0, 42.0, widthGain) + u_bass * 10.0 * widthGain)
+    : (mix(26.0, 168.0, widthGain) + u_bass * 38.0 * widthGain);
   if (edgeDist > maxReach) {
     outColor = vec4(0.0);
     return;
@@ -347,11 +364,11 @@ void main() {
 
   float t = u_time;
   float surgeWave = pow(max(0.0, sin((flowArc * 2.2 - t * 1.12) * PI)), 4.0);
-  float surgeBoost = surgeWave * (0.28 + u_bass * 0.72 + u_beat * 1.05);
+  float surgeBoost = surgeWave * (0.24 + u_bass * 0.68 + u_beat * 1.12);
   float cometPhase = fract(flowArc - t * 0.34);
   float cometHead = exp(-pow(min(cometPhase, 1.0 - cometPhase) * 14.0, 2.0));
   float cometTail = exp(-cometPhase * 5.5) * smoothstep(0.0, 0.03, cometPhase) * 0.45;
-  float cometGlow = (cometHead + cometTail) * (0.35 + u_bass * 0.55 + u_beat * 0.85);
+  float cometGlow = (cometHead + cometTail) * (0.30 + u_bass * 0.52 + u_beat * 0.92);
 
   float spec = sampleSpectrumSmooth(flowArc + t * 0.015);
   float specNeighbor = sampleSpectrumSmooth(s - t * 0.014 + 0.25);
@@ -372,60 +389,60 @@ void main() {
   float finalAlpha = 0.0;
 
   if (isRazor) {
-    float lineInset = 2.4 + spec * mix(3.2, 8.8, u_intensity) + surgeBoost * 2.8;
+    float lineInset = mix(1.4, 2.6, widthGain) + spec * mix(1.6, 8.2, widthGain) + surgeBoost * 2.4 * widthGain;
     float dLine = abs(edgeDist - lineInset);
-    float dispPx = 1.5 + cornerFocus * 2.2 + u_beat * 1.0;
+    float dispPx = (1.1 + cornerFocus * 2.0 + u_beat * 1.1) * widthGain;
     float dCool = abs(edgeDist - (lineInset - dispPx));
     float dWarm = abs(edgeDist - (lineInset + dispPx));
 
     float core = exp(-(dLine * dLine) / 1.25);
-    float halo = exp(-(dLine * dLine) / 20.0) * 0.45;
-    float edgeKiss = exp(-pow(max(edgeDist, 0.0001) / 3.8, 1.6)) * (0.34 + surgeBoost * 0.32 + cornerFocus * 0.34);
+    float halo = exp(-(dLine * dLine) / 18.0) * 0.42;
+    float edgeKiss = exp(-pow(max(edgeDist, 0.0001) / 3.6, 1.6)) * (0.30 + surgeBoost * 0.30 + cornerFocus * 0.32);
 
-    float cCool = exp(-(dCool * dCool) / 2.5) * (0.48 + cornerFocus * 0.55);
-    float cWarm = exp(-(dWarm * dWarm) / 2.5) * (0.48 + cornerFocus * 0.55);
+    float cCool = exp(-(dCool * dCool) / 2.4) * (0.44 + cornerFocus * 0.52);
+    float cWarm = exp(-(dWarm * dWarm) / 2.4) * (0.44 + cornerFocus * 0.52);
 
-    vec3 lineCol = mix(acc, vec3(1.0, 0.99, 0.96), clamp(spec * 0.50 + u_treble * 0.38 + cometHead * 0.45, 0.0, 0.88));
-    float strength = (0.56 + u_intensity * 0.54) * (0.62 + spec * 0.54 + surgeBoost * 0.44 + cometGlow * 0.42);
+    vec3 lineCol = mix(acc, vec3(1.0, 0.99, 0.96), clamp(spec * 0.48 + u_treble * 0.36 + cometHead * 0.42, 0.0, 0.86));
+    float strength = (0.14 + intGain * 0.96) * (0.60 + spec * 0.52 + surgeBoost * 0.44 + cometGlow * 0.40);
 
-    finalColor = auraColor * edgeKiss * 0.62
-      + lineCol * (core * 1.18 + halo * 0.52) * strength
-      + (coolSplit * cCool + warmSplit * cWarm) * strength * 0.76
-      + mix(prismRainbow, vec3(1.0), 0.38) * cometHead * (core * 0.75 + halo * 0.40) * (0.45 + u_beat * 0.65);
-    finalAlpha = clamp(edgeKiss * 0.54 + (core * 0.94 + halo * 0.44) * strength, 0.0, 0.95);
+    finalColor = auraColor * edgeKiss * 0.58
+      + lineCol * (core * 1.14 + halo * 0.48) * strength
+      + (coolSplit * cCool + warmSplit * cWarm) * strength * 0.72
+      + mix(prismRainbow, vec3(1.0), 0.36) * cometHead * (core * 0.72 + halo * 0.38) * (0.42 + u_beat * 0.68);
+    finalAlpha = clamp(edgeKiss * 0.48 + (core * 0.92 + halo * 0.42) * strength, 0.0, 0.95);
   } else {
-    float baseWidth = mix(20.0, 54.0, u_intensity) * (isPrism ? 0.94 : 1.0);
-    float dynamicWidth = baseWidth * (0.78 + n1 * 0.44 + u_bass * 0.42 + spec * 0.52 + surgeBoost * 0.36 + bottomBias * 0.14);
-    float auraFalloff = exp(-pow(max(edgeDist, 0.0001) / max(dynamicWidth, 4.0), 1.38));
-    float outerKiss = exp(-pow(max(edgeDist, 0.0001) / 7.2, 1.55)) * (0.42 + u_bloom * 0.26 + cornerFocus * 0.34);
-    float auraAlpha = auraFalloff * (0.42 + u_intensity * 0.36 + u_bass * 0.18 + surgeBoost * 0.18) + outerKiss * 0.30;
+    float baseWidth = mix(7.0, 50.0, widthGain) * (isPrism ? 0.94 : 1.0);
+    float dynamicWidth = baseWidth * (0.76 + n1 * 0.42 + u_bass * 0.40 + spec * 0.50 + surgeBoost * 0.36 + bottomBias * 0.14);
+    float auraFalloff = exp(-pow(max(edgeDist, 0.0001) / max(dynamicWidth, 3.0), 1.42));
+    float outerKiss = exp(-pow(max(edgeDist, 0.0001) / mix(3.4, 7.0, widthGain), 1.58)) * (0.36 + u_bloom * 0.24 + cornerFocus * 0.32);
+    float auraAlpha = auraFalloff * (0.12 + intGain * 0.64 + u_bass * 0.16 * widthGain + surgeBoost * 0.16 * widthGain) + outerKiss * 0.28;
 
-    float silkInset = mix(4.6, 10.5, u_intensity);
-    float waveAmp = mix(11.0, 38.0, u_intensity);
-    float undulA = sin(angle * 8.0 + t * 2.15) * 2.2 + sin(angle * 18.0 - t * 2.8) * 0.9;
-    float undulB = cos(angle * 7.0 - t * 2.35 + 1.4) * 2.4 + sin(angle * 14.0 + t * 2.2) * 0.9;
+    float silkInset = mix(2.0, 10.0, widthGain);
+    float waveAmp = mix(3.5, 36.0, widthGain);
+    float undulA = sin(angle * 8.0 + t * 2.15) * 2.0 * widthGain + sin(angle * 18.0 - t * 2.8) * 0.8 * widthGain;
+    float undulB = cos(angle * 7.0 - t * 2.35 + 1.4) * 2.2 * widthGain + sin(angle * 14.0 + t * 2.2) * 0.8 * widthGain;
 
     float silkPos1 = silkInset
-      + spec * waveAmp * (0.86 + u_bass * 0.44)
-      + surgeBoost * 9.5
-      + undulA * (0.40 + u_mid * 0.85);
+      + spec * waveAmp * (0.86 + u_bass * 0.42)
+      + surgeBoost * 8.5 * widthGain
+      + undulA * (0.38 + u_mid * 0.82);
     float silkPos2 = silkInset * 0.82
-      + mix(specNeighbor, spec, 0.45) * (waveAmp * 0.78)
-      + cometGlow * 6.5
-      + undulB * (0.45 + u_treble * 0.85);
+      + mix(specNeighbor, spec, 0.45) * (waveAmp * 0.76)
+      + cometGlow * 6.0 * widthGain
+      + undulB * (0.42 + u_treble * 0.82);
 
     float dSilk1 = abs(edgeDist - silkPos1);
     float dSilk2 = abs(edgeDist - silkPos2);
-    float dispSpread = (isPrism ? 4.4 : 2.5) + u_bass * 1.8 + cornerFocus * 3.6 + u_beat * 2.0;
+    float dispSpread = ((isPrism ? 4.2 : 2.4) + u_bass * 1.7 + cornerFocus * 3.4 + u_beat * 2.1) * widthGain;
     float dPrismCool = abs(edgeDist - (silkPos1 - dispSpread));
     float dPrismWarm = abs(edgeDist - (silkPos1 + dispSpread));
 
-    float silkCore1 = exp(-(dSilk1 * dSilk1) / (isPrism ? 1.75 : 2.15));
-    float silkGlow1 = exp(-(dSilk1 * dSilk1) / 30.0) * 0.54;
-    float silkCore2 = exp(-(dSilk2 * dSilk2) / 2.6) * 0.72;
-    float silkGlow2 = exp(-(dSilk2 * dSilk2) / 24.0) * 0.34;
-    float prismEdgeCool = exp(-(dPrismCool * dPrismCool) / (isPrism ? 4.6 : 5.2)) * (0.50 + u_bloom * 0.25 + cornerFocus * 0.55);
-    float prismEdgeWarm = exp(-(dPrismWarm * dPrismWarm) / (isPrism ? 4.6 : 5.2)) * (0.50 + u_bloom * 0.25 + cornerFocus * 0.55);
+    float silkCore1 = exp(-(dSilk1 * dSilk1) / (isPrism ? 1.75 : 2.10));
+    float silkGlow1 = exp(-(dSilk1 * dSilk1) / 28.0) * 0.50;
+    float silkCore2 = exp(-(dSilk2 * dSilk2) / 2.5) * 0.68;
+    float silkGlow2 = exp(-(dSilk2 * dSilk2) / 22.0) * 0.32;
+    float prismEdgeCool = exp(-(dPrismCool * dPrismCool) / (isPrism ? 4.4 : 5.0)) * (0.46 + u_bloom * 0.24 + cornerFocus * 0.52);
+    float prismEdgeWarm = exp(-(dPrismWarm * dPrismWarm) / (isPrism ? 4.4 : 5.0)) * (0.46 + u_bloom * 0.24 + cornerFocus * 0.52);
 
     float crossGap = abs(silkPos1 - silkPos2);
     float crossMid = (silkPos1 + silkPos2) * 0.5;
@@ -434,37 +451,39 @@ void main() {
     float caustWave = abs(sin(flowArc * 28.0 + t * 2.4 + n1 * 4.0) * cos(edgeDist * 0.12 - t * 1.8 + n2 * 3.0));
     float caustNet = pow(max(1.0 - clamp(caustWave, 0.0, 1.0), 0.0001), 4.6) * auraFalloff;
     float causticSparkle = pow(max(0.0, sin(angle * 34.0 + t * 3.8) * cos(angle * 19.0 - t * 2.6)), 6.0)
-      * exp(-(dSilk1 * dSilk1) / 14.0) * (0.18 + u_treble * 0.70);
+      * exp(-(dSilk1 * dSilk1) / 14.0) * (0.16 + u_treble * 0.68);
 
-    vec3 silkColor1 = mix(acc, vec3(1.0, 0.985, 0.96), clamp(spec * 0.52 + u_treble * 0.34 + cometHead * 0.38, 0.0, 0.85));
+    vec3 silkColor1 = mix(acc, vec3(1.0, 0.985, 0.96), clamp(spec * 0.48 + u_treble * 0.32 + cometHead * 0.36, 0.0, 0.84));
     vec3 silkColor2 = mix(sec, mix(acc, prismRainbow, 0.36), 0.58);
-    float silkStrength = (0.46 + u_intensity * 0.60) * (0.56 + spec * 0.66 + u_bloom * 0.26 + surgeBoost * 0.32);
+    float silkStrength = (0.14 + intGain * 0.92) * (0.54 + spec * 0.64 + u_bloom * 0.24 + surgeBoost * 0.32);
 
-    finalColor = auraColor * auraAlpha * (isPrism ? 0.80 : 1.0)
-      + silkColor1 * (silkCore1 * 1.04 + silkGlow1 * 0.56 + causticSparkle * 0.85) * silkStrength
-      + silkColor2 * (silkCore2 * 0.86 + silkGlow2 * 0.44) * silkStrength
-      + (coolSplit * prismEdgeCool + warmSplit * prismEdgeWarm) * silkStrength * (isPrism ? 1.12 : 0.74)
-      + mix(silkColor1, vec3(1.0, 0.99, 0.96), 0.45) * crossPearl * (0.28 + spec * 0.42 + u_beat * 0.35)
-      + mix(acc, vec3(1.0, 0.98, 0.95), 0.55) * cometGlow * (silkCore1 * 0.68 + outerKiss * 0.55);
+    finalColor = auraColor * auraAlpha * (isPrism ? 0.78 : 0.96)
+      + silkColor1 * (silkCore1 * 1.00 + silkGlow1 * 0.52 + causticSparkle * 0.80) * silkStrength
+      + silkColor2 * (silkCore2 * 0.82 + silkGlow2 * 0.40) * silkStrength
+      + (coolSplit * prismEdgeCool + warmSplit * prismEdgeWarm) * silkStrength * (isPrism ? 1.08 : 0.70)
+      + mix(silkColor1, vec3(1.0, 0.99, 0.96), 0.45) * crossPearl * (0.26 + spec * 0.40 + u_beat * 0.34)
+      + mix(acc, vec3(1.0, 0.98, 0.95), 0.52) * cometGlow * (silkCore1 * 0.64 + outerKiss * 0.52);
 
     if (isPrism) {
-      finalColor += mix(prismRainbow, acc, 0.36) * caustNet * (0.44 + u_bass * 0.54 + u_beat * 0.62) * (0.5 + u_intensity * 0.58);
-      finalColor += prismRainbow * cornerFocus * outerKiss * (0.44 + u_beat * 0.90);
+      finalColor += mix(prismRainbow, acc, 0.36) * caustNet * (0.40 + u_bass * 0.52 + u_beat * 0.64) * (0.14 + intGain * 0.92);
+      finalColor += prismRainbow * cornerFocus * outerKiss * (0.38 + u_beat * 0.88);
     } else {
-      finalColor += mix(prismRainbow, acc, 0.56) * cornerFocus * outerKiss * (0.22 + u_beat * 0.44);
+      finalColor += mix(prismRainbow, acc, 0.56) * cornerFocus * outerKiss * (0.20 + u_beat * 0.44);
     }
 
     finalAlpha = clamp(
-      auraAlpha * 0.82
-        + (silkCore1 * 0.92 + silkGlow1 * 0.46 + silkCore2 * 0.54 + crossPearl * 0.32) * silkStrength
-        + (isPrism ? caustNet * 0.36 : 0.0),
+      auraAlpha * 0.80
+        + (silkCore1 * 0.90 + silkGlow1 * 0.44 + silkCore2 * 0.52 + crossPearl * 0.30) * silkStrength
+        + (isPrism ? caustNet * 0.34 : 0.0),
       0.0,
-      0.96
+      0.95
     );
   }
 
   finalColor = finalColor / (1.0 + finalColor * 0.22);
-  float master = u_opacity * smoothstep(maxReach, maxReach * 0.56, edgeDist);
+  // Master perceptual intensity multiplier ensures 5%-20% is genuinely whisper-subtle
+  float perceptualMaster = mix(0.055, 1.0, intGain);
+  float master = u_opacity * perceptualMaster * smoothstep(maxReach, maxReach * 0.54, edgeDist);
   finalAlpha *= master;
   finalColor *= master;
 

@@ -26,7 +26,9 @@ object EdgeHaloTelemetryState {
     @Volatile var mid: Float = 0.06f
     @Volatile var treble: Float = 0.05f
     @Volatile var bloom: Float = 0.15f
-    @Volatile var intensity: Float = 0.68f
+    @Volatile var beatKick: Float = 0.0f
+    @Volatile var snareSnap: Float = 0.0f
+    @Volatile var intensity: Float = 0.62f
     @Volatile var style: Float = 0.0f
     @Volatile var isPlaying: Boolean = false
     @Volatile var fpsTarget: Float = 60f
@@ -50,10 +52,14 @@ object EdgeHaloTelemetryState {
         mid = data[74]
         treble = data[75]
         bloom = data[76]
-        intensity = data[77]
+        intensity = data[77].coerceIn(0.05f, 1.0f)
         style = data[78]
         isPlaying = data[79] > 0.5f
         fpsTarget = data[80].coerceIn(24f, 60f)
+        if (data.size >= 84) {
+            beatKick = data[82].coerceIn(0f, 1f)
+            snareSnap = data[83].coerceIn(0f, 1f)
+        }
     }
 
     fun copyInto(
@@ -79,6 +85,7 @@ object YuelengNativeBridge {
     @Volatile var haloCurrentlyShowing: Boolean = false
 
     const val REQ_CODE_MEDIA_PERMS = 1042
+    const val REQ_CODE_CAMERA_PERM = 1043
 
     // Native Rust JNI entrypoints (MUST be @JvmStatic so Rust receives jclass!)
     @JvmStatic external fun nativeInitBridge()
@@ -183,10 +190,42 @@ object YuelengNativeBridge {
     }
 
     @JvmStatic
+    fun requestCameraPermission() {
+        val act = activityRef?.get() ?: return
+        mainHandler.post {
+            try {
+                ActivityCompat.requestPermissions(
+                    act,
+                    arrayOf(Manifest.permission.CAMERA),
+                    REQ_CODE_CAMERA_PERM,
+                )
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    @JvmStatic
+    fun openExternalUrl(url: String): Boolean {
+        val ctx = activityRef?.get() ?: appContext ?: return false
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return false
+        mainHandler.post {
+            try {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(trimmed)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                ctx.startActivity(intent)
+            } catch (_: Throwable) {
+            }
+        }
+        return true
+    }
+
+    @JvmStatic
     fun setHaloVisible(show: Boolean, styleIdx: Int, intensity: Float): Boolean {
         val ctx = appContext ?: return false
         EdgeHaloTelemetryState.style = styleIdx.toFloat()
-        EdgeHaloTelemetryState.intensity = intensity.coerceIn(0.18f, 1.0f)
+        EdgeHaloTelemetryState.intensity = intensity.coerceIn(0.05f, 1.0f)
 
         if (show && !hasOverlayPermission()) {
             EdgeHaloTelemetryState.targetVisible = false
@@ -223,7 +262,7 @@ object YuelengNativeBridge {
         showToast: Boolean,
     ) {
         EdgeHaloTelemetryState.style = styleIdx.toFloat()
-        EdgeHaloTelemetryState.intensity = intensity.coerceIn(0.18f, 1.0f)
+        EdgeHaloTelemetryState.intensity = intensity.coerceIn(0.05f, 1.0f)
         if (!enabled && haloCurrentlyShowing) {
             setHaloVisible(false, styleIdx, intensity)
         }
