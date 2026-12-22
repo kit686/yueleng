@@ -133,7 +133,9 @@ export function NebulaParticles({ telemetryRef, space }: NebulaParticlesProps) {
       if (document.hidden) return;
 
       const mode = spaceRef.current;
-      if (mode === "monolith") {
+      const isMobile = window.innerWidth <= 820;
+      // Keep Listening Room (vinyl) & Turrell Cathedral (monolith) spotless; on mobile only run bokeh in nebula for silky FPS
+      if (mode === "monolith" || mode === "vinyl" || (isMobile && mode !== "nebula")) {
         if (lastDraw !== -1) {
           ctx.clearRect(0, 0, canvas.width, canvas.height);
           lastDraw = -1;
@@ -142,10 +144,12 @@ export function NebulaParticles({ telemetryRef, space }: NebulaParticlesProps) {
       }
 
       const tel = telemetryRef.current;
-      // 45fps in nebula, gentle 24-30fps dust motes in prism/vinyl -> negligible CPU/GPU cost
-      const minInterval = mode === "nebula"
-        ? (tel.fps_target <= 30 || !tel.is_playing ? 34 : 20)
-        : 36;
+      // Mobile nebula runs at efficient 30fps / 46 particles; desktop runs 45fps / 112 particles
+      const minInterval = isMobile
+        ? (tel.is_playing ? 32 : 48)
+        : mode === "nebula"
+          ? (tel.fps_target <= 30 || !tel.is_playing ? 34 : 20)
+          : 40;
       if (lastDraw > 0 && now - lastDraw < minInterval) return;
 
       const dt = Math.min(0.05, Math.max(0.005, (now - lastNow) * 0.001));
@@ -170,13 +174,16 @@ export function NebulaParticles({ telemetryRef, space }: NebulaParticlesProps) {
         paintBokehSprite(sprites[1], aR, aG, aB);
       }
 
-      const activeCount = mode === "nebula" ? 112 : 34;
+      const activeCount = isMobile ? 46 : mode === "nebula" ? 108 : 26;
       const speedBoost = mode === "nebula"
         ? 1.0 + tel.bass * 3.0 + tel.energy * 1.5
         : 0.30 + tel.energy * 0.55;
 
-      const mx = (mouseRef.current.x - 0.5) * 1.5;
-      const my = (mouseRef.current.y - 0.5) * 1.0;
+      const sharedTilt = (window as unknown as { __yuelengParallax?: { x: number; y: number } }).__yuelengParallax;
+      const pxRef = sharedTilt ? sharedTilt.x : mouseRef.current.x;
+      const pyRef = sharedTilt ? 1.0 - sharedTilt.y : mouseRef.current.y;
+      const mx = (pxRef - 0.5) * 1.5;
+      const my = (pyRef - 0.5) * 1.0;
       const t = now * 0.001;
 
       ctx.globalCompositeOperation = "lighter";

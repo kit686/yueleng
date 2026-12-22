@@ -125,6 +125,7 @@ export interface HaloConfig {
   color_mode: ColorMode;
   auto_fetch_meta: boolean;
   style?: HaloStyle;
+  avoid_taskbar?: boolean;
 }
 
 export interface PlaybackState {
@@ -147,6 +148,8 @@ export interface AudioTelemetry {
   energy: number;
   brightness: number;
   chorus_bloom: number;
+  beat_kick?: number;
+  snare_snap?: number;
   active_colors: PaletteColors;
   mood_id: MoodId;
   mood_label_en: string;
@@ -193,6 +196,34 @@ export interface SyncStatus {
   port: number;
   device_name: string;
   transferred_count: number;
+}
+
+export interface LanPullProgress {
+  current: number;
+  total: number;
+  imported: number;
+  skipped: number;
+  failed: number;
+  current_title: string;
+}
+
+export interface LanPullResult {
+  total_remote: number;
+  imported: number;
+  skipped: number;
+  failed: number;
+  failed_titles: string[];
+}
+
+export interface UpdateCheckResult {
+  has_update: boolean;
+  current_version: string;
+  latest_version: string;
+  release_notes: string;
+  download_url: string;
+  mirror_download_url: string;
+  release_page_url: string;
+  source: string;
 }
 
 export interface LibrarySnapshot {

@@ -212,12 +212,15 @@ export function HaloOverlayApp() {
       subPrev = subNorm;
 
       if (tel.is_playing) {
-        const trigger = subDelta * 3.8 + subFlux * 4.6;
+        const rustKick = typeof tel.beat_kick === "number" ? Math.min(1.0, Math.max(0, tel.beat_kick)) : 0;
+        const rustSnare = typeof tel.snare_snap === "number" ? Math.min(1.0, Math.max(0, tel.snare_snap)) : 0;
+        const localTrigger = subDelta * 3.2 + subFlux * 4.0;
+        const trigger = Math.max(rustKick * 1.12 + rustSnare * 0.20, localTrigger * 0.95);
         if (trigger > 0.08) {
-          beatImpulse = Math.min(1.0, Math.max(beatImpulse, trigger * 1.35));
+          beatImpulse = Math.min(1.0, Math.max(beatImpulse, trigger));
         }
       }
-      beatImpulse = Math.max(0, beatImpulse - dt * 2.8);
+      beatImpulse = Math.max(0, beatImpulse - dt * 4.0);
 
       // Graceful mist-like opacity fade-in / fade-out
       const targetOp = targetOpacityRef.current;
@@ -245,7 +248,7 @@ export function HaloOverlayApp() {
       gl.uniform1f(uTreble, tel.treble);
       gl.uniform1f(uBloom, tel.chorus_bloom);
       gl.uniform1f(uBeat, beatImpulse);
-      gl.uniform1f(uIntensity, configRef.current.intensity);
+      gl.uniform1f(uIntensity, Math.min(1.0, Math.max(0.05, configRef.current.intensity)));
       gl.uniform1f(uOpacity, currentOpacityRef.current);
       gl.uniform1f(uStyle, styleVal);
       gl.uniform1fv(uSpectrum, specArray);

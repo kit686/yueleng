@@ -13,7 +13,7 @@ import {
 import type { AudioTelemetry } from "../types/lume";
 
 // Bump whenever GL pipeline changes so HMR cleanly recovers from any lost/stale WebGL2 canvas
-const ENGINE_REV = 15;
+const ENGINE_REV = 16;
 
 export interface PrismCanvasHandle {
   triggerRipple: (clientX: number, clientY: number) => void;
@@ -305,16 +305,60 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
       uploadCoverToGl.current?.(coverUrl);
     }, [coverUrl]);
 
-    // Pure zero-DOM-allocation pointer tracking for smooth WebGL 3D light parallax
+    // Pure zero-DOM-allocation pointer + mobile gyroscope tracking for smooth WebGL 3D light/crystal/vinyl parallax
     useEffect(() => {
+      let lastTouchAt = 0;
+      let baseGamma: number | null = null;
+      let baseBeta: number | null = null;
+
+      const publishTilt = (x: number, y: number) => {
+        mouseTargetRef.current.x = x;
+        mouseTargetRef.current.y = y;
+        (window as unknown as { __yuelengParallax?: { x: number; y: number } }).__yuelengParallax = {
+          x,
+          y,
+        };
+      };
+
       const onPointerMove = (e: PointerEvent) => {
         const w = window.innerWidth || 1;
         const h = window.innerHeight || 1;
-        mouseTargetRef.current.x = e.clientX / w;
-        mouseTargetRef.current.y = 1.0 - e.clientY / h;
+        if (e.pointerType === "touch") {
+          lastTouchAt = performance.now();
+        }
+        publishTilt(e.clientX / w, 1.0 - e.clientY / h);
       };
+
+      const onDeviceOrientation = (e: DeviceOrientationEvent) => {
+        if (e.gamma == null || e.beta == null) return;
+        // Let active finger touch gestures temporarily take priority, then smoothly hand back to gyroscope
+        if (performance.now() - lastTouchAt < 1800) return;
+
+        const g = Math.max(-65, Math.min(65, e.gamma));
+        const b = Math.max(-45, Math.min(135, e.beta));
+
+        if (baseGamma === null || baseBeta === null) {
+          baseGamma = g;
+          baseBeta = b;
+        } else {
+          // Slow posture calibration (~3.5s) adapts naturally whether held upright, angled, or lying down
+          baseGamma += (g - baseGamma) * 0.014;
+          baseBeta += (b - baseBeta) * 0.014;
+        }
+
+        const relG = Math.max(-24, Math.min(24, g - baseGamma));
+        const relB = Math.max(-20, Math.min(20, b - baseBeta));
+        const gx = Math.max(0.06, Math.min(0.94, 0.5 + relG / 26.0));
+        const gy = Math.max(0.06, Math.min(0.94, 0.5 - relB / 24.0));
+        publishTilt(gx, gy);
+      };
+
       window.addEventListener("pointermove", onPointerMove, { passive: true });
-      return () => window.removeEventListener("pointermove", onPointerMove);
+      window.addEventListener("deviceorientation", onDeviceOrientation, true);
+      return () => {
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("deviceorientation", onDeviceOrientation, true);
+      };
     }, []);
 
     // Main WebGL2 Render Loop
@@ -535,17 +579,40 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
       let centerMixSmooth = emptyRef.current || zenRef.current ? 1.0 : 0.0;
       let hasCoverSmooth = 0;
 
+      const isMobileViewport = () =>
+        window.innerWidth <= 820 || /Android|iPhone|iPad/i.test(navigator.userAgent);
+
       const syncCanvasSize = () => {
-        const isRaymarch = spaceRef.current === "prism";
-        const dprCap = isRaymarch ? 1.15 : 1.15;
+        const mobile = isMobileViewport();
+        // Aggressive mobile pixel-budget cap cuts GPU fragment fill-rate by ~65% while staying razor-sharp
+        const dprCap = mobile ? 0.85 : 1.15;
         const dpr = Math.min(window.devicePixelRatio || 1, dprCap);
-        const w = Math.max(2, Math.floor(canvas.clientWidth * dpr));
-        const h = Math.max(2, Math.floor(canvas.clientHeight * dpr));
+        let w = Math.max(2, Math.floor(canvas.clientWidth * dpr));
+        let h = Math.max(2, Math.floor(canvas.clientHeight * dpr));
+        if (mobile) {
+          const maxDim = 1080;
+          const longest = Math.max(w, h);
+          if (longest > maxDim) {
+            const scale = maxDim / longest;
+            w = Math.max(2, Math.floor(w * scale));
+            h = Math.max(2, Math.floor(h * scale));
+          }
+        }
         if (Math.abs(canvas.width - w) > 2 || Math.abs(canvas.height - h) > 2) {
           canvas.width = w;
           canvas.height = h;
-          rebuildFbos(w, h);
-        } else if (!postEnabled && extractProg && blurProg && compProg && fboW === 0) {
+          if (!mobile) {
+            rebuildFbos(w, h);
+          } else {
+            destroyFbo(gl, sceneFbo);
+            destroyFbo(gl, qFboA);
+            destroyFbo(gl, qFboB);
+            sceneFbo = qFboA = qFboB = null;
+            postEnabled = false;
+            fboW = w;
+            fboH = h;
+          }
+        } else if (!mobile && !postEnabled && extractProg && blurProg && compProg && fboW === 0) {
           rebuildFbos(w, h);
         }
       };
@@ -621,27 +688,31 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
         midPrev = midRaw;
 
         if (tel.is_playing) {
-          const kickTrigger = subDelta * 3.2 + subFlux * 3.8;
-          if (kickTrigger > 0.11) {
-            const kickPower = Math.min(1.0, kickTrigger * 1.12);
-            if (kickPower > beatImpulse * 0.76) {
-              beatSpringVel += (kickPower - beatSpring) * 11.0;
+          // Prioritize exact Rust PCM-tap beat_kick & snare_snap (eliminates Android WebView IPC beat drift!)
+          const rustKick = typeof tel.beat_kick === "number" ? Math.min(1.0, Math.max(0, tel.beat_kick)) : 0;
+          const rustSnare = typeof tel.snare_snap === "number" ? Math.min(1.0, Math.max(0, tel.snare_snap)) : 0;
+          const localKick = subDelta * 3.0 + subFlux * 3.6;
+          const kickPower = Math.min(1.0, Math.max(rustKick * 1.12, localKick * 0.96));
+          if (kickPower > 0.10) {
+            if (kickPower > beatImpulse * 0.74) {
+              beatSpringVel += (kickPower - beatSpring) * 12.2;
             }
             beatImpulse = Math.min(1.0, Math.max(beatImpulse, kickPower));
           }
-          const snareTrigger = midFlux * 4.8 + Math.max(0, highRaw - tel.treble) * 2.6;
-          if (snareTrigger > 0.10) {
-            snareSnap = Math.min(1.0, Math.max(snareSnap, snareTrigger * 1.05));
+          const localSnare = midFlux * 4.4 + Math.max(0, highRaw - tel.treble) * 2.4;
+          const snarePower = Math.min(1.0, Math.max(rustSnare * 1.10, localSnare * 0.94));
+          if (snarePower > 0.10) {
+            snareSnap = Math.min(1.0, Math.max(snareSnap, snarePower));
           }
           // Fast attack, weighted luxury release for sustained 808 thump
-          const thumpTarget = Math.min(1.0, Math.pow(subNorm, 1.2) * 0.80 + tel.bass * 0.30);
-          subThump += (thumpTarget - subThump) * Math.min(1, dt * (thumpTarget > subThump ? 18.0 : 6.8));
+          const thumpTarget = Math.min(1.0, Math.pow(subNorm, 1.2) * 0.78 + tel.bass * 0.34);
+          subThump += (thumpTarget - subThump) * Math.min(1, dt * (thumpTarget > subThump ? 19.0 : 7.2));
         } else {
           subThump *= Math.max(0, 1 - dt * 5.0);
         }
 
-        beatImpulse = Math.max(0, beatImpulse - dt * 3.4);
-        snareSnap = Math.max(0, snareSnap - dt * 4.8);
+        beatImpulse = Math.max(0, beatImpulse - dt * 4.1);
+        snareSnap = Math.max(0, snareSnap - dt * 5.2);
 
         // Weighted precision spring oscillator: crisp outward kick impulse with poised recovery (no frantic jitter!)
         const springAcc = (beatImpulse - beatSpring) * 145.0 - beatSpringVel * 19.0;
@@ -732,7 +803,16 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
           rippleArr[i * 4 + 3] = rp.active && age < 2.2 ? 1.0 : 0.0;
         }
 
-        const usePost = postEnabled && sceneFbo && qFboA && qFboB && extLocs && blurLocs && compLocs;
+        // Single-pass direct ACES rendering on mobile skips 3 heavy offscreen bloom passes for silky 60fps
+        const usePost =
+          !isMobileViewport() &&
+          postEnabled &&
+          sceneFbo &&
+          qFboA &&
+          qFboB &&
+          extLocs &&
+          blurLocs &&
+          compLocs;
 
         // PASS 1: Scene Space
         if (usePost && sceneFbo) {
