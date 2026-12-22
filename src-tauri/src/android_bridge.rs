@@ -290,6 +290,7 @@ mod imp {
 }
 
 #[cfg(not(target_os = "android"))]
+#[allow(dead_code)]
 mod imp {
     use super::*;
 

@@ -4,5 +4,6 @@ target/
 src-tauri/target/
 src-tauri/gen/
 crates/lume-core/target/
+release/
 .DS_Store
 *.log

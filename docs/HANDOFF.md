@@ -1,7 +1,7 @@
 # 乐棱（Yueleng）项目交接文档
 
 > 最后更新：2026-12-22  
-> 当前最新稳定基线：`main` 分支（最新已验证视觉提交 `8aa8bb4`；历史早期基线标签 `v3.1-stable` 位于 `6b448c0`）  
+> 当前最新稳定基线：`main` 分支（v1.0.0 Windows + Android 双端初版；历史早期基线标签 `v3.1-stable` 位于 `6b448c0`）  
 > 工作目录：`c:\Users\35902\Desktop\agent项目\音乐播放器`
 
 ---
@@ -108,12 +108,16 @@
 
 ---
 
-## 6. 当前进度与下一步建议
+## 6. 当前进度与 v1.0.0 发布状态
 
-- **当前状态**：工作区完全干净，`8aa8bb4` 已完成「长虹诗幕 v8.1」重做与「液态黑胶 v7.1」构图修复，并通过 `pnpm build` 及 Chromium WebGL2 零报错渲染验证；**尚未经用户本机带真实歌曲实测确认**。
-- **下一步优先事项**：
-  1. **承接用户对 `8aa8bb4` 的真实曲目实测反馈**：重点确认真实鲜艳封面下「长虹诗幕」的烟熏磨砂玻璃质感、歌词清晰度，以及「液态黑胶」左侧不切边 + 左上激光唱针不撞右侧歌词的效果，按需微调。
-  2. **细节收尾（按用户意愿）**：如处理悬浮在半空的 `词 / 封面` 按钮位置、清理歌名显示里的 `_数字` 本地文件名后缀噪音、空态文字遮挡主角等细节打磨。
-  3. **代码与样式瘦身**：待用户完全确认 3D 黑胶后，删除遗留未用文件（`LiquidVinylDeck.tsx`、`FluidBackdrop.tsx`、`fluidStage.ts`、`ArtworkFrame.tsx`），去重 `src/styles/theme.css` 中的旧样式覆盖块。
-  4. **全链路功能验收与正式打包**：实测后台边缘光圈（`Ctrl+Alt+L` / 最小化）、局域网手机扫码互传、词封面自动匹配，关闭 dev 进程后执行 `pnpm tauri build` 产出 Windows 正式版安装包。
-  5. **二期 Android 端移植**：按 `docs/ANDROID_PHASE2.md` 复用 `crates/lume-core` 推进安卓端。
+- **v1.0.0 双端初版已完成构建与校验**：
+  - **Windows x64**：NSIS 中文安装程序（`Yueleng-v1.0.0-windows-x64-setup.exe`，内置 `WebView2Loader.dll`，无多余 MinGW 运行时依赖）+ 绿色免安装便携压缩包（`Yueleng-v1.0.0-windows-x64-portable.zip`），桌面端四大光学空间视觉、Optical Poetry 4.0 歌词与纯享逻辑与 `8aa8bb4` 基线完全一致。
+  - **Android arm64-v8a**：已签名正式 APK（`Yueleng-v1.0.0-android-arm64.apk`，约 28.4 MB），包含：
+    - 完整 `lume-core` + `Oboe/cpal` 音频解码与 64 频段 FFT + `rustls-tls` 网络栈；
+    - 四大 WebGL2 空间竖屏专属构图（`aspect < 0.92` 隔离，零影响桌面端）+ 移动端刘海/手势安全区 + 单手触控底栏 + 底部圆角 Sheet 抽屉；
+    - 手机音乐目录一键扫描 + 系统文件选择器音频/封面/歌词导入 + 直连电脑版局域网一键拉取同步；
+    - 原生 Kotlin 跨应用系统级 OpenGL ES 3.0 边缘光圈悬浮窗（`android-native/`：`EdgeHaloOverlayService` + 物理屏幕圆角适配）、前台锁屏媒体播控服务（`PlaybackForegroundService`）与下拉快捷磁贴（`EdgeHaloTileService`）。
+  - **本地发布归档目录**：`release/v1.0.0/`（已在 `.gitignore` 中忽略，安装包通过 GitHub Releases 分发）。
+- **后续迭代建议（v1.1+）**：
+  - 按真实安卓机型实测反馈微调悬浮窗圆角贴合与各厂商后台保活引导；
+  - 清理遗留未用旧前端组件（`LiquidVinylDeck.tsx`、`FluidBackdrop.tsx`、`fluidStage.ts`、`ArtworkFrame.tsx`）并去重 `theme.css`。
