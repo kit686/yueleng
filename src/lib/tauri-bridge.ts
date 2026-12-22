@@ -7,6 +7,8 @@ import type {
   AudioTelemetry,
   EnrichOutcome,
   HaloConfig,
+  LanPullProgress,
+  LanPullResult,
   LibrarySnapshot,
   LyricAlignOutcome,
   MonitorInfo,
@@ -21,6 +23,7 @@ import type {
   SyncStatus,
   Track,
   TrackToastEvent,
+  UpdateCheckResult,
 } from "../types/lume";
 import { DEFAULT_PALETTES } from "./palettes";
 
@@ -75,7 +78,7 @@ function openBrowserFilePicker(accept: string, multiple: boolean): Promise<File[
 export const DEFAULT_HALO_CONFIG: HaloConfig = {
   auto_background: true,
   enabled: true,
-  intensity: 0.68,
+  intensity: 0.62,
   monitor_mode: "primary",
   avoid_fullscreen: true,
   exclude_from_capture: true,
@@ -84,6 +87,7 @@ export const DEFAULT_HALO_CONFIG: HaloConfig = {
   color_mode: "acoustic",
   auto_fetch_meta: true,
   style: "aurora",
+  avoid_taskbar: false,
 };
 
 export const DEFAULT_PLAYBACK_STATE: PlaybackState = {
@@ -112,7 +116,7 @@ export const api = {
     return invoke<PlatformInfo>("get_platform_info");
   },
 
-  async requestAndroidPermissions(kind: "overlay" | "audio"): Promise<boolean> {
+  async requestAndroidPermissions(kind: "overlay" | "audio" | "camera"): Promise<boolean> {
     if (!isTauriRuntime()) return false;
     return invoke<boolean>("request_android_permissions", { kind });
   },
@@ -122,9 +126,35 @@ export const api = {
     return invoke<Track[]>("scan_android_music");
   },
 
-  async pullFromLanPeer(peerUrl: string): Promise<number> {
-    if (!isTauriRuntime()) return 0;
-    return invoke<number>("pull_from_lan_peer_cmd", { peerUrl });
+  async pullFromLanPeer(peerUrl: string): Promise<LanPullResult> {
+    if (!isTauriRuntime()) {
+      return { total_remote: 0, imported: 0, skipped: 0, failed: 0, failed_titles: [] };
+    }
+    return invoke<LanPullResult>("pull_from_lan_peer_cmd", { peerUrl });
+  },
+
+  async checkForUpdates(): Promise<UpdateCheckResult> {
+    if (!isTauriRuntime()) {
+      return {
+        has_update: false,
+        current_version: "1.1.0",
+        latest_version: "1.1.0",
+        release_notes: "",
+        download_url: "",
+        mirror_download_url: "",
+        release_page_url: "https://github.com/kit686/yueleng/releases",
+        source: "offline",
+      };
+    }
+    return invoke<UpdateCheckResult>("check_for_updates");
+  },
+
+  async openExternalUrl(url: string): Promise<void> {
+    if (!isTauriRuntime()) {
+      window.open(url, "_blank", "noopener,noreferrer");
+      return;
+    }
+    await invoke("open_external_url", { url });
   },
 
   async getLibrary(): Promise<LibrarySnapshot> {
@@ -537,6 +567,11 @@ export const api = {
   onHaloVisibility(cb: (visible: boolean) => void): Promise<UnlistenFn> {
     if (!isTauriRuntime()) return Promise.resolve(() => {});
     return listen<boolean>("lume://halo-visibility", (e) => cb(e.payload));
+  },
+
+  onSyncProgress(cb: (p: LanPullProgress) => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) return Promise.resolve(() => {});
+    return listen<LanPullProgress>("lume://sync-progress", (e) => cb(e.payload));
   },
 
   onDragDrop(handlers: {

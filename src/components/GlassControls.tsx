@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 import {
   AlignLeft,
   Eye,
@@ -46,9 +46,10 @@ const MODE_LABELS: Record<PlaybackMode, string> = {
   shuffle: "随机漫游",
 };
 
-const BAR_COUNT = 72;
+const DESKTOP_BAR_COUNT = 72;
+const MOBILE_BAR_COUNT = 46;
 
-export function GlassControls({
+export const GlassControls = memo(function GlassControls({
   track,
   playback,
   positionMs,
@@ -74,18 +75,19 @@ export function GlassControls({
   const scrubDraggingRef = useRef(false);
   const volDraggingRef = useRef(false);
 
+  const barCount = isMobile ? MOBILE_BAR_COUNT : DESKTOP_BAR_COUNT;
   const effectiveDuration = durationMs || track?.duration_ms || 0;
   const ratio = effectiveDuration > 0 ? Math.min(1, Math.max(0, positionMs / effectiveDuration)) : 0;
-  const activeBarFloat = ratio * BAR_COUNT;
+  const activeBarFloat = ratio * barCount;
 
-  // Prefer REAL Rust-decoded 72-bar whole-track loudness peaks; fallback only until backfilled
+  // Prefer REAL Rust-decoded whole-track loudness peaks; fewer bars on mobile for crisp touch spacing & perf
   const waveBars = useMemo(() => {
     const realPeaks = track?.waveform_peaks;
     if (realPeaks && realPeaks.length >= 16) {
-      if (realPeaks.length === BAR_COUNT) return realPeaks;
+      if (realPeaks.length === barCount) return realPeaks;
       const resampled: number[] = [];
-      for (let i = 0; i < BAR_COUNT; i++) {
-        const idx = (i / (BAR_COUNT - 1)) * (realPeaks.length - 1);
+      for (let i = 0; i < barCount; i++) {
+        const idx = (i / (barCount - 1)) * (realPeaks.length - 1);
         const i0 = Math.floor(idx);
         const i1 = Math.min(realPeaks.length - 1, i0 + 1);
         const frac = idx - i0;
@@ -103,8 +105,8 @@ export function GlassControls({
     const energy = track?.acoustic?.energy ?? 0.55;
     const perc = track?.acoustic?.percussiveness ?? 0.5;
     const bars: number[] = [];
-    for (let i = 0; i < BAR_COUNT; i++) {
-      const u = i / (BAR_COUNT - 1);
+    for (let i = 0; i < barCount; i++) {
+      const u = i / (barCount - 1);
       const phraseEnv = Math.sin(u * Math.PI) * 0.65 + 0.35;
       const harmonic =
         0.5 +
@@ -119,7 +121,7 @@ export function GlassControls({
       bars.push(height);
     }
     return bars;
-  }, [track?.waveform_peaks, track?.id, track?.title, track?.acoustic?.energy, track?.acoustic?.percussiveness]);
+  }, [barCount, track?.waveform_peaks, track?.id, track?.title, track?.acoustic?.energy, track?.acoustic?.percussiveness]);
 
   const computeScrubInfo = (clientX: number, rect: DOMRect) => {
     const r = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(rect.width, 1)));
@@ -127,7 +129,7 @@ export function GlassControls({
       ratio: r,
       pct: r * 100,
       ms: r * effectiveDuration,
-      barIdx: Math.round(r * (BAR_COUNT - 1)),
+      barIdx: Math.round(r * (barCount - 1)),
     };
   };
 
@@ -182,14 +184,14 @@ export function GlassControls({
   const volPct = Math.round(playback.volume * 100);
 
   return (
-    <div className={`transport-dock ${zenMode ? "zen-hidden" : ""}`}>
+    <div className={`transport-dock ${zenMode ? "zen-hidden" : ""} ${isMobile ? "is-mobile-dock" : ""}`}>
       <div
-        className="transport-glass liquid-glass-panel"
-        onMouseMove={handleDockMove}
+        className={`transport-glass liquid-glass-panel ${isMobile ? "mobile-transport" : ""}`}
+        onMouseMove={isMobile ? undefined : handleDockMove}
       >
         <div className="transport-prism-rim" />
 
-        {/* Real 72-Bar Whole-Track Sculptural Audio Waveform Timeline */}
+        {/* Real Whole-Track Sculptural Audio Waveform Timeline */}
         <div className="scrubber-row">
           <span className="time-mono">{formatDuration(positionMs)}</span>
           <div
@@ -210,7 +212,7 @@ export function GlassControls({
               {waveBars.map((baseH, idx) => {
                 const isPlayed = idx <= activeBarFloat;
                 const distToHead = Math.abs(idx - activeBarFloat);
-                const specIdx = Math.min(63, Math.floor((idx / BAR_COUNT) * 63));
+                const specIdx = Math.min(63, Math.floor((idx / barCount) * 63));
                 const liveLift =
                   playback.is_playing && distToHead < 5.0
                     ? (specSnapshot[specIdx] ?? 0) * (1 - distToHead / 5.0) * 0.42
@@ -234,126 +236,214 @@ export function GlassControls({
           <span className="time-mono right">{formatDuration(effectiveDuration)}</span>
         </div>
 
-        <div className="controls-row">
-          <div className="controls-left">
-            <button
-              className={`icon-btn dock-ghost ${playback.playback_mode !== "sequential" ? "active" : ""}`}
-              onClick={onCycleMode}
-              title={`播放模式：${MODE_LABELS[playback.playback_mode]}`}
-            >
-              {playback.playback_mode === "loop_one" ? (
-                <Repeat1 size={15.5} strokeWidth={1.7} />
-              ) : playback.playback_mode === "shuffle" ? (
-                <Shuffle size={15.5} strokeWidth={1.7} />
-              ) : (
-                <Repeat size={15.5} strokeWidth={1.7} />
-              )}
-            </button>
+        {isMobile ? (
+          <>
+            {/* Mobile Row 2: Symmetric 5-Column Flagship Transport with Dead-Center Play Orb */}
+            <div className="mobile-primary-controls">
+              <button
+                className={`icon-btn dock-ghost mobile-side-btn ${playback.playback_mode !== "sequential" ? "active" : ""}`}
+                onClick={onCycleMode}
+                aria-label={`播放模式：${MODE_LABELS[playback.playback_mode]}`}
+              >
+                {playback.playback_mode === "loop_one" ? (
+                  <Repeat1 size={18} strokeWidth={1.75} />
+                ) : playback.playback_mode === "shuffle" ? (
+                  <Shuffle size={18} strokeWidth={1.75} />
+                ) : (
+                  <Repeat size={18} strokeWidth={1.75} />
+                )}
+              </button>
 
-            <button
-              className={`icon-btn dock-ghost ${track?.favorite ? "favorited" : ""}`}
-              onClick={onToggleFavorite}
-              disabled={!track}
-              title={track?.favorite ? "取消收藏" : "收藏此曲"}
-            >
-              <Heart size={15.5} strokeWidth={1.7} fill={track?.favorite ? "currentColor" : "none"} />
-            </button>
+              <button
+                className="icon-btn dock-ghost transport-step mobile-step-btn"
+                onClick={onPrev}
+                aria-label="上一首"
+              >
+                <SkipBack size={21} strokeWidth={1.8} fill="currentColor" />
+              </button>
 
-            <button
-              className={`icon-btn dock-ghost ${showLyrics ? "active" : ""}`}
-              onClick={onToggleLyrics}
-              title="切换歌词画布 (L)"
-            >
-              <AlignLeft size={15.5} strokeWidth={1.7} />
-            </button>
+              <button
+                className={`play-orb mobile-play-orb ${playback.is_playing ? "is-playing" : ""}`}
+                onClick={onTogglePlay}
+                aria-label="播放 / 暂停"
+                style={{
+                  transform: playback.is_playing
+                    ? `scale(${(1 + bassPulse * 0.045).toFixed(3)})`
+                    : undefined,
+                }}
+              >
+                {playback.is_playing ? (
+                  <Pause size={21} strokeWidth={2.2} fill="currentColor" />
+                ) : (
+                  <Play size={21} strokeWidth={2.0} fill="currentColor" style={{ marginLeft: 2.5 }} />
+                )}
+              </button>
 
-            <button
-              className={`icon-btn dock-ghost ${zenMode ? "active" : ""}`}
-              onClick={onToggleZen}
-              title={zenMode ? "退出纯享剧场模式 (F)" : "进入纯享无界剧场模式 (F)"}
-            >
-              {zenMode ? <EyeOff size={15.5} strokeWidth={1.7} /> : <Eye size={15.5} strokeWidth={1.7} />}
-            </button>
-          </div>
+              <button
+                className="icon-btn dock-ghost transport-step mobile-step-btn"
+                onClick={onNext}
+                aria-label="下一首"
+              >
+                <SkipForward size={21} strokeWidth={1.8} fill="currentColor" />
+              </button>
 
-          <div className="controls-center">
-            <button className="icon-btn dock-ghost transport-step" onClick={onPrev} title="上一首">
-              <SkipBack size={17} strokeWidth={1.75} fill="currentColor" />
-            </button>
-            <button
-              className={`play-orb ${playback.is_playing ? "is-playing" : ""}`}
-              onClick={onTogglePlay}
-              title="播放 / 暂停 (Space)"
-              style={{
-                transform: playback.is_playing
-                  ? `scale(${(1 + bassPulse * 0.045).toFixed(3)})`
-                  : undefined,
-              }}
-            >
-              {playback.is_playing ? (
-                <Pause size={17} strokeWidth={2.2} fill="currentColor" />
-              ) : (
-                <Play size={17} strokeWidth={2.0} fill="currentColor" style={{ marginLeft: 2 }} />
-              )}
-            </button>
-            <button className="icon-btn dock-ghost transport-step" onClick={onNext} title="下一首">
-              <SkipForward size={17} strokeWidth={1.75} fill="currentColor" />
-            </button>
-          </div>
-
-          <div className="controls-right">
-            <button
-              className="icon-btn dock-ghost volume-desktop-only"
-              onClick={() => onVolume(playback.volume > 0.01 ? 0 : 0.85)}
-              title="静音切换"
-            >
-              {playback.volume <= 0.01 ? (
-                <VolumeX size={15.5} strokeWidth={1.7} />
-              ) : (
-                <Volume2 size={15.5} strokeWidth={1.7} />
-              )}
-            </button>
-
-            {/* Custom Minimalist Frosted Volume Bar (Desktop only; mobile uses physical volume keys) */}
-            <div
-              className="liquid-volume-bar volume-desktop-only"
-              role="slider"
-              aria-label="音量"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={volPct}
-              title={`音量 ${volPct}%`}
-              onPointerDown={(e) => {
-                volDraggingRef.current = true;
-                e.currentTarget.setPointerCapture?.(e.pointerId);
-                updateVolumeFromPointer(e.clientX, e.currentTarget.getBoundingClientRect());
-              }}
-              onPointerMove={(e) => {
-                if (!volDraggingRef.current) return;
-                updateVolumeFromPointer(e.clientX, e.currentTarget.getBoundingClientRect());
-              }}
-              onPointerUp={(e) => {
-                volDraggingRef.current = false;
-                e.currentTarget.releasePointerCapture?.(e.pointerId);
-              }}
-            >
-              <div className="liquid-volume-rail">
-                <div className="liquid-volume-fill" style={{ width: `${volPct}%` }} />
-              </div>
-              <span className="liquid-volume-bead" style={{ left: `${volPct}%` }} />
+              <button
+                className={`icon-btn dock-ghost mobile-side-btn ${track?.favorite ? "favorited" : ""}`}
+                onClick={onToggleFavorite}
+                disabled={!track}
+                aria-label={track?.favorite ? "取消收藏" : "收藏此曲"}
+              >
+                <Heart size={18} strokeWidth={1.75} fill={track?.favorite ? "currentColor" : "none"} />
+              </button>
             </div>
 
-            <button
-              className="halo-launch-btn"
-              onClick={onEnterHalo}
-              title={isMobile ? "立即点亮系统四周边缘光圈" : "最小化并立即点亮屏幕四周声纹光圈 (快捷键 Ctrl+Alt+L)"}
-            >
-              <HaloRingIcon size={14} />
-              <span className="halo-launch-label">{isMobile ? "光圈" : "沉浸光圈"}</span>
-            </button>
+            {/* Mobile Row 3: Clean Balanced 3-Item Utility Pill Bar */}
+            <div className="mobile-utility-bar">
+              <button
+                className={`mobile-util-pill ${showLyrics ? "active" : ""}`}
+                onClick={onToggleLyrics}
+              >
+                <AlignLeft size={13.5} strokeWidth={1.8} />
+                <span>歌词</span>
+              </button>
+              <button
+                className={`mobile-util-pill ${zenMode ? "active" : ""}`}
+                onClick={onToggleZen}
+              >
+                {zenMode ? <EyeOff size={13.5} strokeWidth={1.8} /> : <Eye size={13.5} strokeWidth={1.8} />}
+                <span>纯享</span>
+              </button>
+              <button
+                className="mobile-util-pill accent"
+                onClick={onEnterHalo}
+              >
+                <HaloRingIcon size={13.5} />
+                <span>边缘光圈</span>
+              </button>
+            </div>
+          </>
+        ) : (
+          <div className="controls-row">
+            <div className="controls-left">
+              <button
+                className={`icon-btn dock-ghost ${playback.playback_mode !== "sequential" ? "active" : ""}`}
+                onClick={onCycleMode}
+                title={`播放模式：${MODE_LABELS[playback.playback_mode]}`}
+              >
+                {playback.playback_mode === "loop_one" ? (
+                  <Repeat1 size={15.5} strokeWidth={1.7} />
+                ) : playback.playback_mode === "shuffle" ? (
+                  <Shuffle size={15.5} strokeWidth={1.7} />
+                ) : (
+                  <Repeat size={15.5} strokeWidth={1.7} />
+                )}
+              </button>
+
+              <button
+                className={`icon-btn dock-ghost ${track?.favorite ? "favorited" : ""}`}
+                onClick={onToggleFavorite}
+                disabled={!track}
+                title={track?.favorite ? "取消收藏" : "收藏此曲"}
+              >
+                <Heart size={15.5} strokeWidth={1.7} fill={track?.favorite ? "currentColor" : "none"} />
+              </button>
+
+              <button
+                className={`icon-btn dock-ghost ${showLyrics ? "active" : ""}`}
+                onClick={onToggleLyrics}
+                title="切换歌词画布 (L)"
+              >
+                <AlignLeft size={15.5} strokeWidth={1.7} />
+              </button>
+
+              <button
+                className={`icon-btn dock-ghost ${zenMode ? "active" : ""}`}
+                onClick={onToggleZen}
+                title={zenMode ? "退出纯享剧场模式 (F)" : "进入纯享无界剧场模式 (F)"}
+              >
+                {zenMode ? <EyeOff size={15.5} strokeWidth={1.7} /> : <Eye size={15.5} strokeWidth={1.7} />}
+              </button>
+            </div>
+
+            <div className="controls-center">
+              <button className="icon-btn dock-ghost transport-step" onClick={onPrev} title="上一首">
+                <SkipBack size={17} strokeWidth={1.75} fill="currentColor" />
+              </button>
+              <button
+                className={`play-orb ${playback.is_playing ? "is-playing" : ""}`}
+                onClick={onTogglePlay}
+                title="播放 / 暂停 (Space)"
+                style={{
+                  transform: playback.is_playing
+                    ? `scale(${(1 + bassPulse * 0.045).toFixed(3)})`
+                    : undefined,
+                }}
+              >
+                {playback.is_playing ? (
+                  <Pause size={17} strokeWidth={2.2} fill="currentColor" />
+                ) : (
+                  <Play size={17} strokeWidth={2.0} fill="currentColor" style={{ marginLeft: 2 }} />
+                )}
+              </button>
+              <button className="icon-btn dock-ghost transport-step" onClick={onNext} title="下一首">
+                <SkipForward size={17} strokeWidth={1.75} fill="currentColor" />
+              </button>
+            </div>
+
+            <div className="controls-right">
+              <button
+                className="icon-btn dock-ghost volume-desktop-only"
+                onClick={() => onVolume(playback.volume > 0.01 ? 0 : 0.85)}
+                title="静音切换"
+              >
+                {playback.volume <= 0.01 ? (
+                  <VolumeX size={15.5} strokeWidth={1.7} />
+                ) : (
+                  <Volume2 size={15.5} strokeWidth={1.7} />
+                )}
+              </button>
+
+              {/* Custom Minimalist Frosted Volume Bar (Desktop only; mobile uses physical volume keys) */}
+              <div
+                className="liquid-volume-bar volume-desktop-only"
+                role="slider"
+                aria-label="音量"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={volPct}
+                title={`音量 ${volPct}%`}
+                onPointerDown={(e) => {
+                  volDraggingRef.current = true;
+                  e.currentTarget.setPointerCapture?.(e.pointerId);
+                  updateVolumeFromPointer(e.clientX, e.currentTarget.getBoundingClientRect());
+                }}
+                onPointerMove={(e) => {
+                  if (!volDraggingRef.current) return;
+                  updateVolumeFromPointer(e.clientX, e.currentTarget.getBoundingClientRect());
+                }}
+                onPointerUp={(e) => {
+                  volDraggingRef.current = false;
+                  e.currentTarget.releasePointerCapture?.(e.pointerId);
+                }}
+              >
+                <div className="liquid-volume-rail">
+                  <div className="liquid-volume-fill" style={{ width: `${volPct}%` }} />
+                </div>
+                <span className="liquid-volume-bead" style={{ left: `${volPct}%` }} />
+              </div>
+
+              <button
+                className="halo-launch-btn"
+                onClick={onEnterHalo}
+                title="最小化并立即点亮屏幕四周声纹光圈 (快捷键 Ctrl+Alt+L)"
+              >
+                <HaloRingIcon size={14} />
+                <span className="halo-launch-label">沉浸光圈</span>
+              </button>
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );
-}
+});

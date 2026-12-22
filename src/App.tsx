@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowDownToLine,
   Disc3,
+  Download,
+  ExternalLink,
   EyeOff,
   FolderPlus,
   Library,
@@ -24,12 +27,14 @@ import { NebulaParticles } from "./components/NebulaParticles";
 import { PrismCanvasEngine, type PrismCanvasHandle } from "./components/PrismCanvasEngine";
 import { SettingsDrawer } from "./components/SettingsDrawer";
 import { DEFAULT_PALETTES, INITIAL_COLORS, paletteForMood } from "./lib/palettes";
-import { api, DEFAULT_HALO_CONFIG, DEFAULT_PLAYBACK_STATE } from "./lib/tauri-bridge";
+import { api, DEFAULT_HALO_CONFIG, DEFAULT_PLAYBACK_STATE, isTauriRuntime } from "./lib/tauri-bridge";
 import { VISUAL_SPACES, type VisualSpaceId } from "./shaders/prismSpaces";
 import type {
   AudioDeviceInfo,
   AudioTelemetry,
   HaloConfig,
+  LanPullProgress,
+  LanPullResult,
   MonitorInfo,
   MoodId,
   MoodPalette,
@@ -40,6 +45,7 @@ import type {
   SyncStatus,
   Track,
   TrackToastEvent,
+  UpdateCheckResult,
 } from "./types/lume";
 
 type DrawerKind = "none" | "library" | "settings" | "sync";
@@ -86,6 +92,13 @@ export function App() {
   });
   const [syncBusy, setSyncBusy] = useState(false);
   const [pullBusy, setPullBusy] = useState(false);
+  const [pullProgress, setPullProgress] = useState<LanPullProgress | null>(null);
+  const [pullResult, setPullResult] = useState<LanPullResult | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const [stageHudVisible, setStageHudVisible] = useState(false);
+  const stageHudTimerRef = useRef<number | null>(null);
   const [platform, setPlatform] = useState<PlatformInfo>({
     os: "windows",
     is_mobile: typeof window !== "undefined" && window.innerWidth <= 768,
@@ -177,6 +190,47 @@ export function App() {
       setImportingNotice((prev) => (prev === msg ? null : prev));
     }, ms);
   }, []);
+
+  const revealStageHud = useCallback((holdMs = 3000) => {
+    setStageHudVisible(true);
+    if (stageHudTimerRef.current !== null) {
+      window.clearTimeout(stageHudTimerRef.current);
+    }
+    stageHudTimerRef.current = window.setTimeout(() => {
+      setStageHudVisible(false);
+      stageHudTimerRef.current = null;
+    }, holdMs);
+  }, []);
+
+  const dismissStageToast = useCallback(() => {
+    if (stageToastTimerRef.current !== null) {
+      window.clearTimeout(stageToastTimerRef.current);
+      stageToastTimerRef.current = null;
+    }
+    setStageToastVisible(false);
+  }, []);
+
+  const handleCheckForUpdates = useCallback(
+    async (silent = false) => {
+      if (!silent) setCheckingUpdate(true);
+      try {
+        const res = await api.checkForUpdates();
+        setUpdateInfo(res);
+        if (res.has_update) {
+          if (!silent) setShowUpdateModal(true);
+        } else if (!silent) {
+          showNotice(`当前已是最新版本 v${res.current_version}`, 2800);
+        }
+      } catch (err) {
+        if (!silent) {
+          showNotice(typeof err === "string" ? err : "检查更新失败，请检查网络连接", 3200);
+        }
+      } finally {
+        if (!silent) setCheckingUpdate(false);
+      }
+    },
+    [showNotice],
+  );
 
   const toggleLyrics = useCallback(() => {
     setShowLyrics((prev) => {
@@ -364,6 +418,12 @@ export function App() {
       );
 
       await register(
+        api.onSyncProgress((prog) => {
+          setPullProgress(prog);
+        }),
+      );
+
+      await register(
         api.onTrackToast((ev) => {
           if (!haloConfigRef.current.show_track_toast) return;
           setStageToast(ev);
@@ -437,8 +497,44 @@ export function App() {
       disposed = true;
       unsubs.forEach((fn) => fn());
       if (stageToastTimerRef.current) window.clearTimeout(stageToastTimerRef.current);
+      if (stageHudTimerRef.current) window.clearTimeout(stageHudTimerRef.current);
     };
   }, [applyCssColors, safePlayTrack, showNotice]);
+
+  // Silent China-friendly update check 4 seconds after launch
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      handleCheckForUpdates(true);
+    }, 4000);
+    return () => window.clearTimeout(id);
+  }, [handleCheckForUpdates]);
+
+  // In browser dev preview (non-Tauri), mirror narrow mobile viewports dynamically
+  useEffect(() => {
+    if (isTauriRuntime()) return;
+    const mq = window.matchMedia("(max-width: 768px)");
+    const syncNarrow = () => {
+      setPlatform((prev) =>
+        prev.is_mobile === mq.matches
+          ? prev
+          : { ...prev, os: mq.matches ? "android" : "windows", is_mobile: mq.matches },
+      );
+    };
+    syncNarrow();
+    mq.addEventListener("change", syncNarrow);
+    return () => mq.removeEventListener("change", syncNarrow);
+  }, []);
+
+  // Auto-hide stage HUD cleanly whenever entering Zen mode so screen starts 100% pure
+  useEffect(() => {
+    if (zenMode) {
+      setStageHudVisible(false);
+      if (stageHudTimerRef.current !== null) {
+        window.clearTimeout(stageHudTimerRef.current);
+        stageHudTimerRef.current = null;
+      }
+    }
+  }, [zenMode]);
 
   // Refresh Android permission status whenever returning from system Settings
   useEffect(() => {
@@ -497,9 +593,13 @@ export function App() {
       setMatchingTrackId(trackId);
       try {
         const res = await api.autoEnrichTrack(trackId);
-        showNotice(res.message, 3200);
-      } catch (err) {
-        showNotice(typeof err === "string" ? err : "自动匹配失败，请检查网络", 3200);
+        if (res.cover_updated || res.lyrics_updated) {
+          showNotice(res.message, 2800);
+        } else {
+          showNotice("未搜到匹配资源，可点「手动」改关键词", 2400);
+        }
+      } catch {
+        showNotice("联网搜索暂不可用", 2400);
       } finally {
         setMatchingTrackId(null);
       }
@@ -597,17 +697,27 @@ export function App() {
 
   const handlePullFromLanPeer = async (peerUrl: string) => {
     setPullBusy(true);
+    setPullProgress(null);
+    setPullResult(null);
     setImportingNotice("正在通过局域网拉取电脑版曲库…");
     try {
-      const count = await api.pullFromLanPeer(peerUrl);
-      showNotice(
-        count > 0 ? `已从电脑同步 ${count} 首新曲目（含封面与歌词）` : "当前曲库已与电脑端同步一致",
-        3400,
-      );
+      const res = await api.pullFromLanPeer(peerUrl);
+      setPullResult(res);
+      if (res.failed > 0) {
+        showNotice(
+          `同步完成：新增 ${res.imported} 首，已存在 ${res.skipped} 首，${res.failed} 首待重试`,
+          4200,
+        );
+      } else if (res.imported > 0) {
+        showNotice(`已无损同步 ${res.imported} 首新曲目（共校验 ${res.total_remote} 首）`, 3400);
+      } else {
+        showNotice(`曲库已与电脑端完全一致（共 ${res.total_remote} 首）`, 3000);
+      }
     } catch (err) {
       showNotice(typeof err === "string" ? err : "局域网连接失败，请确认同一 Wi-Fi 与地址", 4000);
     } finally {
       setPullBusy(false);
+      setPullProgress(null);
     }
   };
 
@@ -664,16 +774,32 @@ export function App() {
     }
   };
 
-  // Click anywhere on open stage canvas to emit an interactive prismatic shockwave ripple!
+  // Click anywhere on open stage canvas to emit an interactive prismatic shockwave ripple
+  // AND tap-to-reveal auto-hiding floating HUD pills (退出纯享 / 词与封面)!
   const handleStageClick = (e: React.MouseEvent<HTMLElement>) => {
     const el = e.target as HTMLElement;
     if (showMoodPopover && !el.closest(".mood-popover-anchor")) {
       setShowMoodPopover(false);
     }
-    if (el.closest("button, input, textarea, select, a, .glass-drawer, .studio-modal, .transport-glass, .vinyl-deck-wrap, .mood-glass-popover")) {
+    if (
+      el.closest(
+        "button, input, textarea, select, a, .glass-drawer, .studio-modal, .update-modal, .transport-glass, .mood-glass-popover, .liquid-track-toast",
+      )
+    ) {
       return;
     }
-    prismEngineRef.current?.triggerRipple(e.clientX, e.clientY);
+    if (!el.closest(".vinyl-3d-stage-zone")) {
+      prismEngineRef.current?.triggerRipple(e.clientX, e.clientY);
+    }
+    if (stageHudVisible) {
+      setStageHudVisible(false);
+      if (stageHudTimerRef.current !== null) {
+        window.clearTimeout(stageHudTimerRef.current);
+        stageHudTimerRef.current = null;
+      }
+    } else {
+      revealStageHud(3200);
+    }
   };
 
   const trackSeed = useMemo(() => {
@@ -878,6 +1004,17 @@ export function App() {
         <div className="topbar-actions">
           {importingNotice && <span className="status-whisper">{importingNotice}</span>}
 
+          {updateInfo?.has_update && (
+            <button
+              className="icon-pill update-available-pill"
+              onClick={() => setShowUpdateModal(true)}
+              title={`发现新版本 v${updateInfo.latest_version}（点击查看国内高速下载）`}
+            >
+              <ArrowDownToLine size={13.5} strokeWidth={1.8} />
+              <span>v{updateInfo.latest_version}</span>
+            </button>
+          )}
+
           <button
             className={`icon-pill ${activeDrawer === "library" ? "active" : ""}`}
             onClick={() => setActiveDrawer(activeDrawer === "library" ? "none" : "library")}
@@ -924,19 +1061,23 @@ export function App() {
         </div>
       </header>
 
-      {/* Floating Liquid Glass Track-Change Capsule inside foreground stage */}
+      {/* Floating Liquid Glass Track-Change Capsule inside foreground stage (dismissable via ×) */}
       <LiquidTrackToast
         toast={stageToast}
         visible={stageToastVisible}
         toastKey={stageToastKey}
         placement="stage"
+        onDismiss={dismissStageToast}
       />
 
-      {/* Subtle Floating Exit Pill in Zen Cinema Mode */}
+      {/* Tap-to-Reveal Auto-Hiding Exit Pill in Zen Cinema Mode */}
       {zenMode && (
         <button
-          className="zen-exit-pill"
-          onClick={() => setZenMode(false)}
+          className={`zen-exit-pill ${stageHudVisible ? "hud-revealed" : ""}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            setZenMode(false);
+          }}
           title="退出纯享剧场模式 (F / Esc)"
         >
           <EyeOff size={13} />
@@ -1005,6 +1146,7 @@ export function App() {
                   isMatching={matchingTrackId === currentTrack.id}
                   moodSubtitle={displayedMood.subtitle}
                   cinemaMode
+                  hudRevealed={stageHudVisible}
                   onSeek={(ms) => api.seekTo(ms)}
                   onAutoMatch={() => handleAutoMatchTrack(currentTrack.id)}
                   onOpenStudio={() => setStudioTarget({ trackId: currentTrack.id, tab: "lyrics" })}
@@ -1035,8 +1177,11 @@ export function App() {
                       <div className="lyrics-mini-artist">{currentTrack.artist}</div>
                     </div>
                     <button
-                      className="lyrics-header-edit-btn"
-                      onClick={() => setStudioTarget({ trackId: currentTrack.id, tab: "lyrics" })}
+                      className={`lyrics-header-edit-btn ${stageHudVisible ? "hud-revealed" : ""}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setStudioTarget({ trackId: currentTrack.id, tab: "lyrics" });
+                      }}
                       title="更换歌词版本、对齐进度或更换封面"
                     >
                       <PenLine size={12} strokeWidth={1.65} />
@@ -1051,6 +1196,7 @@ export function App() {
                     isMatching={matchingTrackId === currentTrack.id}
                     moodSubtitle={displayedMood.subtitle}
                     hideToolbar
+                    hudRevealed={stageHudVisible}
                     onSeek={(ms) => api.seekTo(ms)}
                     onAutoMatch={() => handleAutoMatchTrack(currentTrack.id)}
                     onOpenStudio={() => setStudioTarget({ trackId: currentTrack.id, tab: "lyrics" })}
@@ -1109,17 +1255,19 @@ export function App() {
                 {vinylScrubPct !== null && (
                   <div className="vinyl-groove-hint">落针定位 · {vinylScrubPct}%</div>
                 )}
-                <button
-                  className="vinyl-curate-btn"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setStudioTarget({ trackId: currentTrack.id, tab: "match" });
-                  }}
-                >
-                  <PenLine size={11.5} strokeWidth={1.65} />
-                  <span>封面与歌词</span>
-                </button>
+                {!showLyrics && (
+                  <button
+                    className={`vinyl-curate-btn ${stageHudVisible ? "hud-revealed" : ""}`}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setStudioTarget({ trackId: currentTrack.id, tab: "match" });
+                    }}
+                  >
+                    <PenLine size={11.5} strokeWidth={1.65} />
+                    <span>封面与歌词</span>
+                  </button>
+                )}
               </div>
             </div>
             <div className="stage-right">
@@ -1131,8 +1279,11 @@ export function App() {
                       <div className="lyrics-mini-artist">{currentTrack.artist}</div>
                     </div>
                     <button
-                      className="lyrics-header-edit-btn"
-                      onClick={() => setStudioTarget({ trackId: currentTrack.id, tab: "lyrics" })}
+                      className={`lyrics-header-edit-btn ${stageHudVisible ? "hud-revealed" : ""}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setStudioTarget({ trackId: currentTrack.id, tab: "lyrics" });
+                      }}
                       title="更换歌词版本、对齐进度或更换封面"
                     >
                       <PenLine size={12} strokeWidth={1.65} />
@@ -1147,6 +1298,7 @@ export function App() {
                     isMatching={matchingTrackId === currentTrack.id}
                     moodSubtitle={displayedMood.subtitle}
                     hideToolbar
+                    hudRevealed={stageHudVisible}
                     onSeek={(ms) => api.seekTo(ms)}
                     onAutoMatch={() => handleAutoMatchTrack(currentTrack.id)}
                     onOpenStudio={() => setStudioTarget({ trackId: currentTrack.id, tab: "lyrics" })}
@@ -1170,6 +1322,7 @@ export function App() {
                   isMatching={matchingTrackId === currentTrack.id}
                   moodSubtitle={displayedMood.subtitle}
                   cinemaMode
+                  hudRevealed={stageHudVisible}
                   onSeek={(ms) => api.seekTo(ms)}
                   onAutoMatch={() => handleAutoMatchTrack(currentTrack.id)}
                   onOpenStudio={() => setStudioTarget({ trackId: currentTrack.id, tab: "lyrics" })}
@@ -1240,6 +1393,7 @@ export function App() {
                     isMatching={matchingTrackId === currentTrack.id}
                     moodSubtitle={displayedMood.subtitle}
                     cinemaMode
+                    hudRevealed={stageHudVisible}
                     onSeek={(ms) => api.seekTo(ms)}
                     onAutoMatch={() => handleAutoMatchTrack(currentTrack.id)}
                     onOpenStudio={() => setStudioTarget({ trackId: currentTrack.id, tab: "lyrics" })}
@@ -1347,6 +1501,13 @@ export function App() {
           suppressedReason={playback.halo_suppressed_reason}
           isMobile={platform.is_mobile}
           overlayPermission={platform.overlay_permission}
+          updateInfo={updateInfo}
+          checkingUpdate={checkingUpdate}
+          onCheckUpdate={() => handleCheckForUpdates(false)}
+          onOpenUpdateModal={() => {
+            setActiveDrawer("none");
+            setShowUpdateModal(true);
+          }}
           onRequestOverlayPermission={handleRequestOverlayPermission}
           onClose={() => setActiveDrawer("none")}
           onChangeConfig={(cfg) => {
@@ -1369,6 +1530,8 @@ export function App() {
           status={syncStatus}
           busy={syncBusy}
           pullBusy={pullBusy}
+          pullProgress={pullProgress}
+          pullResult={pullResult}
           isMobile={platform.is_mobile}
           onClose={() => setActiveDrawer("none")}
           onStart={handleStartSync}
@@ -1383,9 +1546,57 @@ export function App() {
           coverUrl={studioCoverUrl}
           initialTab={studioTarget.tab}
           isMobile={platform.is_mobile}
+          positionMs={positionMs}
+          isCurrentTrack={studioTrack.id === currentTrack?.id}
           onClose={() => setStudioTarget(null)}
           onNotice={(msg) => showNotice(msg, 3000)}
         />
+      )}
+
+      {showUpdateModal && updateInfo && (
+        <>
+          <div className="drawer-backdrop" onClick={() => setShowUpdateModal(false)} />
+          <section className="update-modal" role="dialog" aria-label="乐棱版本更新">
+            <div className="drawer-head compact-head">
+              <div>
+                <div className="drawer-title">发现新版本 v{updateInfo.latest_version}</div>
+                <div className="ios-sub">
+                  当前 v{updateInfo.current_version} · 校验源 {updateInfo.source}
+                </div>
+              </div>
+              <button className="icon-btn" onClick={() => setShowUpdateModal(false)} title="关闭">
+                <X size={16} strokeWidth={1.7} />
+              </button>
+            </div>
+            <div className="update-modal-body">
+              <div className="update-notes-box">
+                {updateInfo.release_notes || "包含多项音画引擎、歌词与稳定性优化。"}
+              </div>
+              <div className="update-modal-actions">
+                <button
+                  className="btn-gallery"
+                  style={{ flex: 1, height: 40, justifyContent: "center" }}
+                  onClick={() =>
+                    api.openExternalUrl(updateInfo.mirror_download_url || updateInfo.download_url)
+                  }
+                >
+                  <Download size={14.5} strokeWidth={1.85} />
+                  <span>国内高速下载（免梯子）</span>
+                </button>
+                <button
+                  className="btn-gallery subtle"
+                  style={{ height: 40, padding: "0 16px" }}
+                  onClick={() =>
+                    api.openExternalUrl(updateInfo.download_url || updateInfo.release_page_url)
+                  }
+                >
+                  <ExternalLink size={14} strokeWidth={1.75} />
+                  <span>GitHub 官方</span>
+                </button>
+              </div>
+            </div>
+          </section>
+        </>
       )}
 
       {isDraggingOver && (

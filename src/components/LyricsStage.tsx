@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, type CSSProperties } from "react";
-import { Loader2, PenLine, RefreshCw, Search } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Loader2, PenLine, RefreshCw } from "lucide-react";
 import type { LyricLine } from "../types/lume";
 
 interface SweepToken {
@@ -95,6 +95,7 @@ interface LyricsStageProps {
   moodSubtitle?: string;
   cinemaMode?: boolean;
   hideToolbar?: boolean;
+  hudRevealed?: boolean;
   onSeek: (ms: number) => void;
   onAutoMatch: () => void;
   onOpenStudio: () => void;
@@ -115,9 +116,9 @@ export function LyricsStage({
   offsetMs,
   isPlaying = true,
   isMatching = false,
-  moodSubtitle,
   cinemaMode = false,
   hideToolbar = false,
+  hudRevealed = false,
   onSeek,
   onAutoMatch,
   onOpenStudio,
@@ -126,6 +127,8 @@ export function LyricsStage({
   const lineRefs = useRef<(HTMLDivElement | null)[]>([]);
   const activeNodeRef = useRef<HTMLDivElement | null>(null);
   const userScrollPauseUntilRef = useRef<number>(0);
+  const browseTimerRef = useRef<number | null>(null);
+  const [isUserBrowsing, setIsUserBrowsing] = useState(false);
   const springPosRef = useRef<number | null>(null);
   const springVelRef = useRef<number>(0);
   const lastTrackSignatureRef = useRef<string>("");
@@ -300,42 +303,53 @@ export function LyricsStage({
     };
   }, [activeIdx, lyrics.length, trackSignature, cinemaMode]);
 
-  const handleUserWheel = () => {
-    userScrollPauseUntilRef.current = performance.now() + 3400;
-  };
+  const handleUserBrowse = useCallback(() => {
+    userScrollPauseUntilRef.current = performance.now() + 3600;
+    setIsUserBrowsing(true);
+    if (browseTimerRef.current !== null) {
+      window.clearTimeout(browseTimerRef.current);
+    }
+    browseTimerRef.current = window.setTimeout(() => {
+      setIsUserBrowsing(false);
+      browseTimerRef.current = null;
+    }, 3600);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (browseTimerRef.current !== null) {
+        window.clearTimeout(browseTimerRef.current);
+      }
+    };
+  }, []);
 
   if (lyrics.length === 0) {
     return (
-      <div className="lyrics-instrumental-card minimal-poetic">
-        <div className="instrumental-wave" aria-hidden="true">
-          <span />
-          <span />
-          <span />
-          <span />
-          <span />
-        </div>
-        <div className="instrumental-kicker">INSTRUMENTAL · ACOUSTIC SILENCE</div>
-        <div className="instrumental-title">纯音律动 · 静听声光</div>
-        <div className="instrumental-desc">
-          {moodSubtitle
-            ? `当前声学策展：${moodSubtitle}。若此曲有人声，可一键多源匹配时间轴歌词。`
-            : "点击下方联网搜索精准时间轴歌词，也可直接拖入 .lrc 歌词文件。"}
-        </div>
-        <div className="instrumental-actions">
-          <button
-            className="btn-gallery"
-            style={{ height: 36, fontSize: 12.5 }}
-            onClick={onAutoMatch}
-            disabled={isMatching}
-          >
-            {isMatching ? <Loader2 size={14} className="spin" /> : <RefreshCw size={13.5} strokeWidth={1.7} />}
-            <span>{isMatching ? "正在多源搜索歌词…" : "一键联网匹配歌词"}</span>
-          </button>
-          <button className="btn-gallery subtle" style={{ height: 36, fontSize: 12.5 }} onClick={onOpenStudio}>
-            <Search size={13} />
-            <span>手动挑选 / 导入</span>
-          </button>
-        </div>
+      <div className={`lyrics-empty-whisper ${cinemaMode ? "cinema" : ""}`}>
+        <span className="empty-whisper-dot" aria-hidden="true" />
+        <span className="empty-whisper-text">
+          {isMatching ? "正在匹配歌词…" : "暂无同步歌词"}
+        </span>
+        <button
+          className="empty-whisper-action"
+          onClick={(e) => {
+            e.stopPropagation();
+            onAutoMatch();
+          }}
+          disabled={isMatching}
+        >
+          {isMatching ? <Loader2 size={12} className="spin" /> : <RefreshCw size={11.5} strokeWidth={1.7} />}
+          <span>匹配</span>
+        </button>
+        <button
+          className="empty-whisper-action subtle"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenStudio();
+          }}
+        >
+          <span>手动</span>
+        </button>
       </div>
     );
   }
@@ -345,13 +359,16 @@ export function LyricsStage({
       className={`lyrics-stage-shell ${cinemaMode ? "cinema" : ""}`}
       style={{ display: "flex", flexDirection: "column", gap: 6, width: "100%", alignItems: cinemaMode ? "center" : "stretch" }}
     >
-      {/* Ultra-quiet hover-revealed action when no inline header owns it */}
+      {/* Tap-to-reveal auto-hiding action when no inline header owns it */}
       {!hideToolbar && (
-        <div className={`lyrics-toolbar ${cinemaMode ? "cinema" : ""}`}>
+        <div className={`lyrics-toolbar ${cinemaMode ? "cinema" : ""} ${hudRevealed ? "hud-revealed" : ""}`}>
           <button
             className="lyrics-mini-btn"
-            onClick={onOpenStudio}
-            title="更换歌词版本、自动对齐歌词进度或更换封面"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenStudio();
+            }}
+            title="更换歌词版本、对齐进度或更换封面"
           >
             <PenLine size={11.5} strokeWidth={1.65} />
             <span>词 / 封面</span>
@@ -363,10 +380,11 @@ export function LyricsStage({
       <div className={`lyrics-viewport-frame ${cinemaMode ? "cinema" : ""}`}>
         <div className="lyrics-focal-spotlight" aria-hidden="true" />
         <div
-          className={`lyrics-panel dof-lyrics ${cinemaMode ? "cinema" : ""}`}
+          className={`lyrics-panel dof-lyrics ${cinemaMode ? "cinema" : ""} ${isUserBrowsing ? "user-browsing" : ""}`}
           ref={containerRef}
-          onWheel={handleUserWheel}
-          onTouchStart={handleUserWheel}
+          onWheel={handleUserBrowse}
+          onTouchStart={handleUserBrowse}
+          onTouchMove={handleUserBrowse}
         >
           {showIntroInterlude && (
             <div className={`lyrics-interlude-orbs ${cinemaMode ? "center" : ""}`} aria-hidden="true">
@@ -399,8 +417,14 @@ export function LyricsStage({
                     if (isActive) activeNodeRef.current = node;
                   }}
                   className={`lyric-line ${dofClass}`}
-                  onClick={() => {
+                  onClick={(e) => {
+                    e.stopPropagation();
                     userScrollPauseUntilRef.current = 0;
+                    if (browseTimerRef.current !== null) {
+                      window.clearTimeout(browseTimerRef.current);
+                      browseTimerRef.current = null;
+                    }
+                    setIsUserBrowsing(false);
                     onSeek(Math.max(0, line.time_ms - offsetMs));
                   }}
                 >

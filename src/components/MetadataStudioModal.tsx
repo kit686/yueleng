@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AudioLines,
   Check,
+  Crosshair,
   Disc3,
   FileText,
   HardDriveDownload,
@@ -22,6 +23,8 @@ interface MetadataStudioModalProps {
   coverUrl: string | null;
   initialTab?: "match" | "cover" | "lyrics";
   isMobile?: boolean;
+  positionMs?: number;
+  isCurrentTrack?: boolean;
   onClose: () => void;
   onNotice: (msg: string) => void;
 }
@@ -43,10 +46,13 @@ export function MetadataStudioModal({
   coverUrl,
   initialTab = "match",
   isMobile = false,
+  positionMs = 0,
+  isCurrentTrack = false,
   onClose,
   onNotice,
 }: MetadataStudioModalProps) {
   const [tab, setTab] = useState<"match" | "cover" | "lyrics">(initialTab);
+  const [showTapSync, setShowTapSync] = useState(false);
   const [query, setQuery] = useState(
     track.artist && track.artist !== "未知艺术家" ? `${track.title} ${track.artist}` : track.title,
   );
@@ -192,6 +198,17 @@ export function MetadataStudioModal({
   const handleOffsetStep = async (deltaMs: number) => {
     const next = deltaMs === 0 ? 0 : track.lyric_offset_ms + deltaMs;
     await api.setTrackLyricOffset(track.id, next);
+  };
+
+  const handleTapSyncLine = async (line: LyricLine) => {
+    const rawOffset = Math.round(line.time_ms - positionMs);
+    const clamped = Math.max(-60000, Math.min(60000, rawOffset));
+    await api.setTrackLyricOffset(track.id, clamped);
+    const dir = clamped === 0 ? "标准对齐" : clamped > 0 ? `提前 ${(clamped / 1000).toFixed(2)}s` : `延后 ${(Math.abs(clamped) / 1000).toFixed(2)}s`;
+    const preview = line.text.length > 18 ? `${line.text.slice(0, 18)}…` : line.text;
+    const msg = `已将「${preview}」瞬间对齐到当前演唱时刻（${dir}）`;
+    setFeedback(msg);
+    onNotice(msg);
   };
 
   const handleAutoAlignLyrics = async () => {
@@ -533,7 +550,43 @@ export function MetadataStudioModal({
                 <button className="tab-chip" onClick={() => handleOffsetStep(500)}>
                   歌词提前 0.5s
                 </button>
+                {track.lyrics.length > 0 && isCurrentTrack && (
+                  <button
+                    className={`tab-chip ${showTapSync ? "active" : ""}`}
+                    onClick={() => setShowTapSync((v) => !v)}
+                    title="正在播放时，歌手唱到哪一句就直接点击那一句，毫秒级精准锁定"
+                  >
+                    <Crosshair size={11.5} style={{ verticalAlign: "-1.5px", marginRight: 4 }} />
+                    唱到哪句点哪句
+                  </button>
+                )}
               </div>
+
+              {showTapSync && isCurrentTrack && track.lyrics.length > 0 && (
+                <div className="tap-sync-box">
+                  <div className="tap-sync-head">
+                    <span>听到正在唱的歌词时，直接点下方对应那一句</span>
+                    <span className="time-mono">{formatDuration(positionMs)}</span>
+                  </div>
+                  <div className="tap-sync-list">
+                    {track.lyrics.map((line, idx) => {
+                      const effective = positionMs + track.lyric_offset_ms;
+                      const nextTime = track.lyrics[idx + 1]?.time_ms ?? Number.MAX_SAFE_INTEGER;
+                      const isNow = effective >= line.time_ms - 180 && effective < nextTime - 180;
+                      return (
+                        <button
+                          key={`${line.time_ms}-${idx}`}
+                          className={`tap-sync-row ${isNow ? "current" : ""}`}
+                          onClick={() => handleTapSyncLine(line)}
+                        >
+                          <span className="time-mono">{formatDuration(line.time_ms)}</span>
+                          <span className="tap-sync-text">{line.text}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               <div className="setting-row">
                 <span className="setting-hint">

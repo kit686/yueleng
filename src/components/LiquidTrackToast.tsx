@@ -1,3 +1,4 @@
+import { X } from "lucide-react";
 import type { TrackToastEvent } from "../types/lume";
 
 interface LiquidTrackToastProps {
@@ -6,6 +7,8 @@ interface LiquidTrackToastProps {
   toastKey: number;
   /** "corner" for background edge-halo desktop corner, "stage" for foreground floating capsule */
   placement?: "corner" | "stage";
+  /** Optional dismiss handler for foreground stage toast (never rendered on click-through corner halo) */
+  onDismiss?: () => void;
 }
 
 /**
@@ -18,6 +21,7 @@ export function LiquidTrackToast({
   visible,
   toastKey,
   placement = "corner",
+  onDismiss,
 }: LiquidTrackToastProps) {
   if (!toast) return null;
 
@@ -33,6 +37,20 @@ export function LiquidTrackToast({
       }
       aria-live="polite"
     >
+      {placement === "stage" && onDismiss && (
+        <button
+          type="button"
+          className="ltt-close-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            onDismiss();
+          }}
+          title="立即关闭"
+          aria-label="关闭换曲提示"
+        >
+          <X size={12.5} strokeWidth={2} />
+        </button>
+      )}
       {/* Animated oblique liquid-glass specular sheen sweep on entrance */}
       <span className="ltt-sheen-sweep" aria-hidden="true" />
 
