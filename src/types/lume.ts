@@ -97,6 +97,13 @@ export interface EnrichOutcome {
   message: string;
 }
 
+export interface LyricAlignOutcome {
+  track: Track;
+  offset_ms: number;
+  confidence: number;
+  message: string;
+}
+
 export interface Playlist {
   id: string;
   name: string;

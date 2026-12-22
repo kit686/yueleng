@@ -165,6 +165,14 @@ pub struct EnrichOutcome {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LyricAlignOutcome {
+    pub track: Track,
+    pub offset_ms: i64,
+    pub confidence: f32,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Playlist {
     pub id: String,
     pub name: String,

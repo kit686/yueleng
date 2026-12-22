@@ -11,7 +11,10 @@ use std::time::{Duration, Instant};
 
 use audio_engine::{AudioDeviceInfo, SafeAudioEngine};
 use base64::Engine as _;
-use lume_core::dsp::{estimate_lyric_offset_ms, extract_waveform_peaks, RealtimeAnalyzer, WAVEFORM_BARS};
+use lume_core::dsp::{
+    estimate_lyric_offset_detailed, estimate_lyric_offset_ms, extract_waveform_peaks,
+    RealtimeAnalyzer, WAVEFORM_BARS,
+};
 use lume_core::lan_sync::{pull_from_lan_peer, start_lan_sync_server, LanSyncHandle};
 use lume_core::library::LibraryStore;
 use lume_core::metadata::write_metadata_to_file;
@@ -21,9 +24,9 @@ use lume_core::online_meta::{
 };
 use lume_core::palettes::{curated_palettes, palette_by_mood, resolve_track_palette, rgb_to_hex, ColorEvolver};
 use lume_core::{
-    AudioTelemetry, EnrichOutcome, HaloConfig, LibrarySnapshot, MonitorInfo, MoodId, MoodPalette,
-    OnlineMatchCandidate, PaletteColors, PlaybackMode, PlaybackState, Playlist, SyncStatus, Track,
-    TrackToastEvent,
+    AudioTelemetry, EnrichOutcome, HaloConfig, LibrarySnapshot, LyricAlignOutcome, MonitorInfo,
+    MoodId, MoodPalette, OnlineMatchCandidate, PaletteColors, PlaybackMode, PlaybackState,
+    Playlist, SyncStatus, Track, TrackToastEvent,
 };
 use parking_lot::Mutex;
 use smtc::{MediaKeyAction, SmtcController};
@@ -832,7 +835,7 @@ async fn auto_align_track_lyrics(
     app: AppHandle,
     state: State<'_, Arc<SharedAppState>>,
     track_id: String,
-) -> Result<Track, String> {
+) -> Result<LyricAlignOutcome, String> {
     let track = state
         .library
         .get_track(&track_id)
@@ -842,18 +845,44 @@ async fn auto_align_track_lyrics(
     }
     let path = PathBuf::from(&track.file_path);
     let lyrics = track.lyrics.clone();
-    let offset_ms = tokio::task::spawn_blocking(move || {
-        estimate_lyric_offset_ms(&path, &lyrics).unwrap_or(0)
-    })
-    .await
-    .map_err(|e| e.to_string())?;
+    let estimate = tokio::task::spawn_blocking(move || estimate_lyric_offset_detailed(&path, &lyrics))
+        .await
+        .map_err(|e| format!("声学分析线程异常：{}", e))??;
 
     let updated = state
         .library
-        .set_track_lyric_offset(&track_id, offset_ms)
+        .set_track_lyric_offset(&track_id, estimate.offset_ms)
         .ok_or_else(|| "更新歌词偏移失败".to_string())?;
     let _ = app.emit("lume://library-updated", &state.library.snapshot());
-    Ok(updated)
+
+    let conf_pct = (estimate.confidence * 100.0).round() as u32;
+    let abs_sec = (estimate.offset_ms.abs() as f64) / 1000.0;
+    let message = if estimate.offset_ms == 0 {
+        if estimate.confidence >= 0.30 {
+            format!(
+                "声学人声波形检测完成：当前歌词与演唱基本同步（0.0s，匹配度 {}%）",
+                conf_pct
+            )
+        } else {
+            format!(
+                "已完成人声波形分析（偏移 0.0s，人声分离度 {}%）；若伴奏混叠较重，可用下方 ±0.5s / ±0.1s 微调",
+                conf_pct
+            )
+        }
+    } else {
+        let dir = if estimate.offset_ms > 0 { "提前" } else { "延后" };
+        format!(
+            "已按人声声学波形将歌词{} {:.2}s（匹配度 {}%）",
+            dir, abs_sec, conf_pct
+        )
+    };
+
+    Ok(LyricAlignOutcome {
+        track: updated,
+        offset_ms: estimate.offset_ms,
+        confidence: estimate.confidence,
+        message,
+    })
 }
 
 #[tauri::command]

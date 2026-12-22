@@ -198,15 +198,14 @@ export function MetadataStudioModal({
     setAlignBusy(true);
     setFeedback(null);
     try {
-      const updated = await api.autoAlignTrackLyrics(track.id);
-      if (updated) {
-        const sec = (updated.lyric_offset_ms / 1000).toFixed(1);
-        const msg =
-          updated.lyric_offset_ms === 0
-            ? "已完成人声波形检测：歌词时间轴已与原曲精准对齐（0.0s）"
-            : `已按人声波形自动对齐歌词进度（${updated.lyric_offset_ms > 0 ? "提前" : "延后"} ${Math.abs(Number(sec))}s）`;
-        setFeedback(msg);
-        onNotice("歌词进度已自动对齐");
+      const outcome = await api.autoAlignTrackLyrics(track.id);
+      if (outcome) {
+        setFeedback(outcome.message);
+        onNotice(
+          outcome.offset_ms === 0
+            ? "歌词进度已校验 (0.0s)"
+            : `歌词已自动${outcome.offset_ms > 0 ? "提前" : "延后"} ${(Math.abs(outcome.offset_ms) / 1000).toFixed(2)}s`,
+        );
       }
     } catch (err) {
       setFeedback(typeof err === "string" ? err : "自动对齐失败");
@@ -502,7 +501,7 @@ export function MetadataStudioModal({
                     当前偏移：
                     {track.lyric_offset_ms === 0
                       ? "标准对齐 (0.0s)"
-                      : `${track.lyric_offset_ms > 0 ? "歌词提前" : "歌词延后"} ${Math.abs(track.lyric_offset_ms / 1000).toFixed(1)}s`}
+                      : `${track.lyric_offset_ms > 0 ? "歌词提前" : "歌词延后"} ${(Math.abs(track.lyric_offset_ms) / 1000).toFixed(2).replace(/0$/, "")}s`}
                   </div>
                 </div>
                 <button

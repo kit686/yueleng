@@ -205,4 +205,119 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
+
+    fn write_stereo_test_wav(path: &Path, sample_rate: u32, left: &[f32], right: &[f32]) {
+        let mut f = File::create(path).expect("create stereo wav");
+        let frames = left.len().min(right.len()) as u32;
+        let data_bytes = frames * 4;
+        let file_size = 36 + data_bytes;
+        f.write_all(b"RIFF").unwrap();
+        f.write_all(&file_size.to_le_bytes()).unwrap();
+        f.write_all(b"WAVEfmt ").unwrap();
+        f.write_all(&16u32.to_le_bytes()).unwrap();
+        f.write_all(&1u16.to_le_bytes()).unwrap(); // PCM
+        f.write_all(&2u16.to_le_bytes()).unwrap(); // Stereo
+        f.write_all(&sample_rate.to_le_bytes()).unwrap();
+        f.write_all(&(sample_rate * 4).to_le_bytes()).unwrap();
+        f.write_all(&4u16.to_le_bytes()).unwrap();
+        f.write_all(&16u16.to_le_bytes()).unwrap();
+        f.write_all(b"data").unwrap();
+        f.write_all(&data_bytes.to_le_bytes()).unwrap();
+        for i in 0..frames as usize {
+            let l = (left[i].clamp(-1.0, 1.0) * 32767.0) as i16;
+            let r = (right[i].clamp(-1.0, 1.0) * 32767.0) as i16;
+            f.write_all(&l.to_le_bytes()).unwrap();
+            f.write_all(&r.to_le_bytes()).unwrap();
+        }
+    }
+
+    #[test]
+    fn test_acoustic_lyric_alignment_recovers_large_and_small_offsets() {
+        let tmp = std::env::temp_dir().join(format!("lume_align_test_{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&tmp);
+        let sr = 22050u32;
+        let dur_secs = 42usize;
+        let total = sr as usize * dur_secs;
+
+        // True singing phrases in the audio (with a 6s instrumental intro & 4.5s mid-song interlude)
+        let true_phrases: &[(f32, f32)] = &[
+            (6.0, 8.8),
+            (9.4, 12.2),
+            (12.8, 15.6),
+            (20.2, 23.0),
+            (23.6, 26.5),
+            (27.2, 30.0),
+            (30.8, 33.8),
+        ];
+
+        let mut left = vec![0.0f32; total];
+        let mut right = vec![0.0f32; total];
+        for i in 0..total {
+            let t = i as f32 / sr as f32;
+            // Heavy continuous bass + wide stereo synth accompaniment throughout the whole song
+            let bass = 0.28 * (2.0 * PI * 90.0 * t).sin();
+            let wide_synth = 0.22 * (2.0 * PI * 740.0 * t).sin() + 0.14 * (2.0 * PI * 1480.0 * t).sin();
+            let mut l = bass + wide_synth;
+            let mut r = bass - wide_synth; // Side-channel wide accompaniment
+
+            // Center-panned vocal formants (480Hz + 1120Hz + 2100Hz) with syllabic modulation during singing
+            let is_singing = true_phrases.iter().any(|&(a, b)| t >= a && t <= b);
+            if is_singing {
+                let syll = 0.65 + 0.35 * (2.0 * PI * 4.2 * t).sin();
+                let vocal = syll
+                    * (0.24 * (2.0 * PI * 520.0 * t).sin()
+                        + 0.18 * (2.0 * PI * 1180.0 * t).sin()
+                        + 0.12 * (2.0 * PI * 2150.0 * t).sin());
+                l += vocal;
+                r += vocal;
+            }
+            left[i] = l.clamp(-0.95, 0.95);
+            right[i] = r.clamp(-0.95, 0.95);
+        }
+
+        let wav = tmp.join("stereo_vocal.wav");
+        write_stereo_test_wav(&wav, sr, &left, &right);
+
+        // Test 3 distinct real-world shifts:
+        // expected_offset = lyric_time - audio_time
+        for &expected_offset_ms in &[2400i64, -3600i64, 9200i64] {
+            let lyrics: Vec<LyricLine> = true_phrases
+                .iter()
+                .enumerate()
+                .map(|(idx, &(start_s, _))| {
+                    let t_ms = ((start_s * 1000.0) as i64 + expected_offset_ms).max(0) as u64;
+                    LyricLine {
+                        time_ms: t_ms,
+                        text: format!("Mina linda perigosa rouba meu coração {}", idx + 1),
+                        translation: None,
+                    }
+                })
+                .collect();
+
+            let est = dsp::estimate_lyric_offset_detailed(&wav, &lyrics).expect("align estimate");
+            let err = (est.offset_ms - expected_offset_ms).abs();
+            assert!(
+                err <= 250,
+                "expected offset {}ms, got {}ms (err={}ms, conf={:.2})",
+                expected_offset_ms,
+                est.offset_ms,
+                err,
+                est.confidence
+            );
+            assert!(est.confidence > 0.35, "confidence should be solid, got {}", est.confidence);
+        }
+
+        // Verify LRC export sign matches LyricsStage effectivePos = pos + offset
+        let sample = vec![LyricLine {
+            time_ms: 10_000,
+            text: "测试歌词".into(),
+            translation: None,
+        }];
+        let advanced = metadata::format_lyrics_as_lrc(&sample, 2500);
+        assert!(advanced.starts_with("[00:07.50]"), "positive offset shifts LRC earlier: {}", advanced);
+        let delayed = metadata::format_lyrics_as_lrc(&sample, -3000);
+        assert!(delayed.starts_with("[00:13.00]"), "negative offset shifts LRC later: {}", delayed);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

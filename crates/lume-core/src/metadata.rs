@@ -541,10 +541,12 @@ pub fn parse_lrc_bilingual(raw_lrc: &str, raw_tlyric: Option<&str>) -> Vec<Lyric
 }
 
 /// Serializes LyricLine vector back to standard LRC text (with optional timing offset baked in).
+/// Positive `offset_ms` advances lyrics earlier (`effectivePos = pos + offset`), so baked LRC
+/// timestamps shift by `line.time_ms - offset_ms`.
 pub fn format_lyrics_as_lrc(lyrics: &[LyricLine], offset_ms: i64) -> String {
     let mut out = String::new();
     for line in lyrics {
-        let shifted = (line.time_ms as i64 + offset_ms).max(0) as u64;
+        let shifted = (line.time_ms as i64 - offset_ms).max(0) as u64;
         let mins = shifted / 60_000;
         let secs = (shifted % 60_000) / 1000;
         let hundredths = (shifted % 1000) / 10;

@@ -8,6 +8,7 @@ import type {
   EnrichOutcome,
   HaloConfig,
   LibrarySnapshot,
+  LyricAlignOutcome,
   MonitorInfo,
   MoodId,
   MoodPalette,
@@ -334,9 +335,9 @@ export const api = {
     return invoke<Track | null>("set_track_lyric_offset", { trackId, offsetMs });
   },
 
-  async autoAlignTrackLyrics(trackId: string): Promise<Track | null> {
+  async autoAlignTrackLyrics(trackId: string): Promise<LyricAlignOutcome | null> {
     if (!isTauriRuntime()) return null;
-    return invoke<Track>("auto_align_track_lyrics", { trackId });
+    return invoke<LyricAlignOutcome>("auto_align_track_lyrics", { trackId });
   },
 
   async updateTrackInfo(
