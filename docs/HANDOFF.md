@@ -43,9 +43,9 @@
 ### 前端核心 (`src/`)
 | 模块 | 路径 | 说明 |
 | --- | --- | --- |
-| WebGL2 渲染引擎 | `src/components/PrismCanvasEngine.tsx` | `ENGINE_REV = 14`。3-Pass `RGBA8` 选择性泛光 + 水平变形电影炫光（Anamorphic Bloom）+ 64×64 `R8` 频谱瀑布历史纹理 + 双封面乒乓纹理 GPU 液态渐变（`TEXTURE0` / `TEXTURE4` / `u_coverMix`）+ 多频段频谱通量弹簧节拍引擎（`u_rhythm`）+ 情绪段落导演（`u_director`）+ 黑胶物理转动惯性（`u_playState`）+ 独立 VAO/上下文恢复防黑屏 |
-| 四个光学空间 Shader | `src/shaders/prismSpaces.ts` | 见下方「四空间当前定型状态」 |
-| 歌词舞台 | `src/components/LyricsStage.tsx` | Optical Poetry 4.0：44% 黄金视口居中弹簧滚动、60fps 零 React 重渲染逐字流光扫过、焦点光斑、竖直光针、间奏三光点、双语 LRC |
+| WebGL2 渲染引擎 | `src/components/PrismCanvasEngine.tsx` | `ENGINE_REV = 15`。3-Pass `RGBA8` 选择性泛光 + 水平变形电影炫光（Anamorphic Bloom）+ 64×64 `R8` 频谱瀑布历史纹理 + 双封面乒乓纹理 GPU 液态渐变（`TEXTURE0` / `TEXTURE4` / `u_coverMix`）+ 多频段频谱通量弹簧节拍引擎（`u_rhythm`）+ 情绪段落导演（`u_director`）+ 黑胶物理转动惯性（`u_playState`）+ 移动端竖屏自动居中构图 + 独立 VAO/上下文恢复防黑屏 |
+| 四个光学空间 Shader | `src/shaders/prismSpaces.ts` | 见下方「四空间当前定型状态」（竖屏构图严格隔离在 `aspect < 0.92`，桌面端数学零改动） |
+| 歌词舞台 | `src/components/LyricsStage.tsx` | Optical Poetry 4.0：44% 黄金视口居中弹簧滚动、60fps 零 React 重渲染逐词/逐字顺序流光扫过（`tokenizeLyricLine` + 单变量 `--line-sweep-num` 纯 CSS `calc()`，支持多行依次扫光不串行）、焦点光斑、竖直光针、间奏三光点、双语 LRC |
 | 粒子层 | `src/components/NebulaParticles.tsx` | 光学散景 3D 景深光斑粒子 |
 | 极简主控 UI | `src/App.tsx`、`src/components/GlassControls.tsx`、`src/components/BrandIcons.tsx` | 黑曜石磨砂顶栏与底栏、实心雪花白播放键、72 柱支持完整指针捕获拖拽的真实音频波形进度条、空间切换 `.space-stage-enter` 动效、纯享模式四空间统一居中歌词逻辑、歌词开关 `localStorage` 持久化（`yueleng_show_lyrics`） |
 | 三大极简抽屉 | `src/components/LibraryDrawer.tsx`、`src/components/LanSyncDrawer.tsx`、`src/components/SettingsDrawer.tsx` | 曲库（36×36 真实封面懒加载缩略图 + 播放态 3 柱均衡器）、局域网扫码互传（AirDrop 风格）、光圈与外观（iOS/macOS 分组列表） |
@@ -66,9 +66,10 @@
 4. **`4` 长虹诗幕（`KINETIC_MONOLITH_FRAG` v8.1）** — **用户选定方向 A 刚完成重做（待用户用真实曲目首次实测）**
    - 14～18 根宽幅厚重烟熏磨砂建筑长虹玻璃柱 + 9 点竖向椭圆各向异性磨砂光学柔散（彻底消除 36 条密集斑马纹/锯齿噪点）+ 背光丝绸极光阶梯折射 + 湿水晶柱面内壁双折射高光 + 细腻酸蚀磨砂微颗粒 + 中央静谧暗房歌词阅读区；已移除顶栏胶囊里多余的英文情绪标签。
 
-### 后端核心 (`crates/lume-core` & `src-tauri`)
-- `crates/lume-core/src/`：`dsp.rs`、`metadata.rs`、`online_meta.rs`、`library.rs`（持久化路径 `C:\Users\35902\AppData\Local\Yueleng\library.json`）、`models.rs`、`palettes.rs`、`lan_sync.rs`（默认端口 `18920`）。
-- `src-tauri/src/`：`audio_engine.rs`、`win_platform.rs`、`smtc.rs`、`lib.rs`。
+### 后端与原生核心 (`crates/lume-core` & `src-tauri` & `android-native`)
+- `crates/lume-core/src/`：`dsp.rs`（含 v2.0 Mid/Side 二阶 Biquad ±25s 粗精两级声学歌词自动对齐）、`metadata.rs`、`online_meta.rs`、`library.rs`（Windows 持久化路径 `C:\Users\35902\AppData\Local\Yueleng\library.json`；Android 使用 `app_local_data_dir()/Yueleng`）、`models.rs`、`palettes.rs`、`lan_sync.rs`（默认端口 `18920`，支持手机端 `pull_from_lan_peer`）。
+- `src-tauri/src/`：`audio_engine.rs`（Windows WASAPI + Android Oboe 延迟启动与 `catch_unwind` 防护）、`win_platform.rs`、`smtc.rs`、`android_bridge.rs`（零 JSON 82-float JNI 遥测推送 + 权限/通知桥接）、`lib.rs`。
+- `android-native/`：Git 追踪的 Android 原生 Kotlin 与配置镜像（因 `src-tauri/gen/` 已在 `.gitignore` 中忽略，修改 Android 原生代码时需同步更新 `src-tauri/gen/android/app/src/main/...` 与 `android-native/`）。
 
 ---
 
@@ -93,19 +94,43 @@
 
 ---
 
-## 5. Windows 本地开发与构建须知
+## 5. 双端本地开发、构建与发版须知
 
-1. **Cargo 路径**：运行 `cargo` 或 `pnpm tauri` 命令时，PowerShell 需前置：
-   ```powershell
-   $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
-   ```
-2. **中文路径编译保护**：保留 `.cargo/config.toml` 中的 `target-dir = "C:/Users/35902/.lume-target"` 以及 `src-tauri/build.rs` 的 ASCII 图标拷贝逻辑（MinGW GNU 链接器处理中文目录必需）。
-3. **防文件锁（`os error 32`）**：执行 `cargo build` 或 `pnpm tauri build` 之前，必须先关闭正在运行的 `pnpm tauri dev` / `lume-desktop.exe`。
-4. **常用命令**：
-   - 开发启动：`.\dev.ps1`（等价于前置 Cargo PATH 后运行 `pnpm tauri dev`）
-   - 前端构建校验：`pnpm build`
-   - 核心单测：`$env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"; cargo test -p lume-core`
-   - 正式版打包（需先关闭 dev 进程）：`$env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"; pnpm tauri build`
+### 环境与工具链路径
+- **Cargo & MinGW**：`$env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"`（Windows 使用 `stable-x86_64-pc-windows-gnu`，`.cargo/config.toml` 配置了 `target-dir = "C:/Users/35902/.lume-target"` 与 USTC 镜像源，以及 `aarch64-linux-android` 的 16KB 页对齐链接参数）。
+- **本机代理**：`http://127.0.0.1:7897`（`git push`、Tauri NSIS 工具下载、Gradle 拉依赖前必须显式设置 `$env:HTTP_PROXY` / `$env:HTTPS_PROXY`）。
+- **Android SDK / NDK / JDK / 正式签名**：
+  - `ANDROID_HOME` / `ANDROID_SDK_ROOT` = `D:\Android\Sdk`
+  - `NDK_HOME` = `D:\Android\Sdk\ndk\27.3.13750724`
+  - `JAVA_HOME` = `D:\Program Files\BellSoft\LibericaJDK-21`
+  - 持久化发布签名 Keystore：`D:\Android\keystore\yueleng-release.jks`（alias `yueleng`，storepass/keypass `yueleng2026`，已在 `build.gradle.kts` 中配置，**切勿更换签名以免覆盖安装失败**）
+  - 中文目录绕过：`src-tauri/gen/android/gradle.properties` 中需保留 `android.overridePathCheck=true`（已镜像到 `android-native/gradle.properties`）。
+- **防文件锁（`os error 32`）**：若正在运行 `C:\Users\35902\.lume-target\...` 下的 `lume-desktop.exe` 或 `pnpm tauri dev`，构建前须先关闭（独立安装在 `D:\yueleng\lume-desktop.exe` 的已安装版不会锁住编译目录）。
+
+### 常用构建与校验命令
+```powershell
+$env:PATH = "$env:USERPROFILE\.cargo\bin;D:\Program Files\BellSoft\LibericaJDK-21\bin;$env:PATH"
+$env:JAVA_HOME = "D:\Program Files\BellSoft\LibericaJDK-21"
+$env:ANDROID_HOME = "D:\Android\Sdk"; $env:ANDROID_SDK_ROOT = "D:\Android\Sdk"
+$env:NDK_HOME = "D:\Android\Sdk\ndk\27.3.13750724"
+$env:HTTP_PROXY = "http://127.0.0.1:7897"; $env:HTTPS_PROXY = "http://127.0.0.1:7897"
+
+# 1. 前端构建 & 核心单测（当前 7/7）
+pnpm build
+cargo test -p lume-core
+
+# 2. Windows 正式版（NSIS 安装包 + 手动打包绿色便携版含 WebView2Loader.dll）
+pnpm tauri build --bundles nsis
+
+# 3. Android arm64 正式签名 APK
+pnpm tauri android build --apk --target aarch64
+```
+
+### Android 发版前必检项（防启动闪退红线）
+1. `llvm-readelf -d liblume_desktop_lib.so` 必须包含 `DT_NEEDED: [libc++_shared.so]`（依赖 `src-tauri/Cargo.toml` 中 Android 目标启用 `cpal` 的 `oboe-shared-stdcxx`）。
+2. `llvm-readelf -l liblume_desktop_lib.so` 所有 `PT_LOAD` 段对齐必须为 `0x4000`（16KB，适配 Android 15/16 新机）。
+3. `zipalign -c -v -P 16 4` 与 `apksigner verify --verbose`（v2 签名）通过，`aapt2 dump badging` 确认 `versionCode` 严格递增且 `application-label:'乐棱'`。
+4. 每次修完 Bug / 发新版后，同步归档 `release/vX.Y.Z/`（含 NSIS 安装包、便携 ZIP、签名 APK、`SHA256SUMS.txt`），推送 `main` + `vX.Y.Z` tag 到 `https://github.com/kit686/yueleng`，并通过 GitHub Releases 发布新版（标记为 `Latest`）。
 
 ---
 
