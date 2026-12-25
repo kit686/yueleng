@@ -1,7 +1,7 @@
 {
-  "version": "1.1.0",
-  "release_url": "https://github.com/kit686/yueleng/releases/tag/v1.1.0",
-  "windows_installer": "Yueleng-v1.1.0-windows-x64-setup.exe",
-  "android_apk": "Yueleng-v1.1.0-android-arm64.apk",
-  "notes": "1. 四空间美术重构：棱镜奇点天文暗室色散晶体、液态黑胶高精度黑曜石唱机、长虹诗幕建筑光廊（声学星海 v4.0 完整保留）\n2. 安卓后台光圈重构为 TextureView + EGL14 触控穿透架构，彻底消除屏幕无法操控问题；双端光圈强度支持 5%–100% 真实感知曲线\n3. 手机端三层对称播放底栏、居中大播放键、滑动浏览远端歌词清晰可读、陀螺仪空间操控、摄像头扫码/拍照识码互传与流式校验零丢曲\n4. 新增国内免梯子更新检测、歌词「唱到哪句点哪句」秒级校准、HUD 轻触显隐、换曲浮窗关闭键、Windows 任务栏避让与双端流畅度优化"
+  "version": "1.1.1",
+  "release_url": "https://github.com/kit686/yueleng/releases/tag/v1.1.1",
+  "windows_installer": "Yueleng-v1.1.1-windows-x64-setup.exe",
+  "android_apk": "Yueleng-v1.1.1-android-arm64.apk",
+  "notes": "1. 修复导入音乐后播放界面未能即时切换至新导入曲目的竞态问题，导入即刻同步舞台信息、封面、歌词与波形\n2. 修复电脑端拖动或缩放窗口时 WebGL2 画面偶发黑屏问题（桌面端启用 preserveDrawingBuffer 与原子级缩放同步重绘）\n3. 电脑端后台换歌小弹窗右上角新增可点击关闭键（Win32 动态热区穿透切换，不抢占前台焦点，其余区域仍保持 100% 鼠标穿透）\n4. 优化顶栏全屏画廊 / 还原按钮图标，最大化状态下自动切换为向内还原图标并实时同步窗口状态"
 }

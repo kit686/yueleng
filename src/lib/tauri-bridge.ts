@@ -137,8 +137,8 @@ export const api = {
     if (!isTauriRuntime()) {
       return {
         has_update: false,
-        current_version: "1.1.0",
-        latest_version: "1.1.0",
+        current_version: "1.1.1",
+        latest_version: "1.1.1",
         release_notes: "",
         download_url: "",
         mirror_download_url: "",

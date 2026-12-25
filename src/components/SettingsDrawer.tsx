@@ -355,7 +355,7 @@ export function SettingsDrawer({
                 <div className="ios-sub">
                   {updateInfo?.has_update
                     ? `当前 v${updateInfo.current_version} · 有新版本 v${updateInfo.latest_version}`
-                    : `当前 v${updateInfo?.current_version ?? "1.1.0"} · 国内镜像通道已就绪`}
+                    : `当前 v${updateInfo?.current_version ?? "1.1.1"} · 国内镜像通道已就绪`}
                 </div>
               </div>
               {updateInfo?.has_update ? (
