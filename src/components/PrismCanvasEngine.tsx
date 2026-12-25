@@ -13,7 +13,7 @@ import {
 import type { AudioTelemetry } from "../types/lume";
 
 // Bump whenever GL pipeline changes so HMR cleanly recovers from any lost/stale WebGL2 canvas
-const ENGINE_REV = 16;
+const ENGINE_REV = 17;
 
 export interface PrismCanvasHandle {
   triggerRipple: (clientX: number, clientY: number) => void;
@@ -378,11 +378,16 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
       canvas.addEventListener("webglcontextlost", onContextLost, false);
       canvas.addEventListener("webglcontextrestored", onContextRestored, false);
 
+      const isMobileInit =
+        window.innerWidth <= 820 || /Android|iPhone|iPad/i.test(navigator.userAgent);
+      // preserveDrawingBuffer on desktop prevents WebView2/D3D11 black-screen flashes during
+      // Windows modal window drag (WM_ENTERSIZEMOVE) and multi-monitor DPI swaps!
       const gl = canvas.getContext("webgl2", {
         alpha: false,
         antialias: false,
         depth: false,
         stencil: false,
+        preserveDrawingBuffer: !isMobileInit,
         powerPreference: "default",
       });
       if (!gl || gl.isContextLost()) {
@@ -582,13 +587,20 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
       const isMobileViewport = () =>
         window.innerWidth <= 820 || /Android|iPhone|iPad/i.test(navigator.userAgent);
 
+      let pendingResize = true;
+      let forceNextDraw = true;
+
       const syncCanvasSize = () => {
+        const cw = canvas.clientWidth;
+        const ch = canvas.clientHeight;
+        // Ignore transient 0x0 geometry during window minimize/restore or modal drag transitions
+        if (cw < 2 || ch < 2) return false;
         const mobile = isMobileViewport();
         // Mobile pixel-budget cap (1.0 DPR / max 960px) stays crisp on crystal edges & vinyl grooves while cutting GPU fill-rate ~85%
         const dprCap = mobile ? 1.0 : 1.15;
         const dpr = Math.min(window.devicePixelRatio || 1, dprCap);
-        let w = Math.max(2, Math.floor(canvas.clientWidth * dpr));
-        let h = Math.max(2, Math.floor(canvas.clientHeight * dpr));
+        let w = Math.max(2, Math.floor(cw * dpr));
+        let h = Math.max(2, Math.floor(ch * dpr));
         if (mobile) {
           const maxDim = 960;
           const longest = Math.max(w, h);
@@ -598,9 +610,11 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
             h = Math.max(2, Math.floor(h * scale));
           }
         }
+        let changed = false;
         if (Math.abs(canvas.width - w) > 2 || Math.abs(canvas.height - h) > 2) {
           canvas.width = w;
           canvas.height = h;
+          changed = true;
           if (!mobile) {
             rebuildFbos(w, h);
           } else {
@@ -614,15 +628,13 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
           }
         } else if (!mobile && !postEnabled && extractProg && blurProg && compProg && fboW === 0) {
           rebuildFbos(w, h);
+          changed = true;
         }
+        pendingResize = false;
+        return changed;
       };
 
-      syncCanvasSize();
-      const ro = new ResizeObserver(syncCanvasSize);
-      ro.observe(canvas);
-
-      const render = (now: number) => {
-        raf = requestAnimationFrame(render);
+      const renderFrame = (now: number, force = false) => {
         if (document.hidden || gl.isContextLost()) return;
 
         const tel = telemetryRef.current;
@@ -631,17 +643,21 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
           : tel.fps_target <= 30
             ? 33
             : 18;
-        if (now - lastDraw < minInterval) return;
-
-        const dt = Math.min(0.05, Math.max(0.004, (now - lastFrameNow) * 0.001));
-        lastFrameNow = now;
-        lastDraw = now;
+        if (!force && !forceNextDraw && !pendingResize && now - lastDraw < minInterval) return;
 
         const activeSpace = spaceRef.current;
         const compiled = programs[activeSpace] ?? programs.prism;
         if (!compiled) return;
 
-        syncCanvasSize();
+        // Resize canvas & FBOs atomically right before drawing so the buffer is NEVER presented cleared/black!
+        const didResize = syncCanvasSize();
+        if (canvas.width < 2 || canvas.height < 2) return;
+        forceNextDraw = false;
+
+        const dt = Math.min(0.05, Math.max(0.004, (now - lastFrameNow) * 0.001));
+        lastFrameNow = now;
+        lastDraw = now;
+
         const t = (now - startTimeRef.current) * 0.001;
 
         for (let i = 0; i < 64; i++) {
@@ -926,18 +942,42 @@ export const PrismCanvasEngine = forwardRef<PrismCanvasHandle, PrismCanvasEngine
         gl.uniform1f(compLocs.bloomStrength, bloomStr);
         gl.uniform1f(compLocs.transition, transitionRef.current);
         gl.drawArrays(gl.TRIANGLES, 0, 6);
+        if (didResize || force) {
+          gl.flush();
+        }
       };
+
+      const render = (now: number) => {
+        raf = requestAnimationFrame(render);
+        renderFrame(now, false);
+      };
+
+      const handleViewportInvalidated = () => {
+        pendingResize = true;
+        forceNextDraw = true;
+        renderFrame(performance.now(), true);
+      };
+
+      const ro = new ResizeObserver(handleViewportInvalidated);
+      ro.observe(canvas);
+      window.addEventListener("resize", handleViewportInvalidated);
+      window.addEventListener("focus", handleViewportInvalidated);
+      document.addEventListener("visibilitychange", handleViewportInvalidated);
 
       // Re-upload active album cover whenever WebGL context initializes or reloads shaders
       if (coverUrlRef.current) {
         uploadCoverToGl.current?.(coverUrlRef.current);
       }
 
+      renderFrame(performance.now(), true);
       raf = requestAnimationFrame(render);
 
       return () => {
         cancelAnimationFrame(raf);
         ro.disconnect();
+        window.removeEventListener("resize", handleViewportInvalidated);
+        window.removeEventListener("focus", handleViewportInvalidated);
+        document.removeEventListener("visibilitychange", handleViewportInvalidated);
         canvas.removeEventListener("webglcontextlost", onContextLost);
         canvas.removeEventListener("webglcontextrestored", onContextRestored);
         if (!gl.isContextLost()) {

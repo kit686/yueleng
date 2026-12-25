@@ -117,8 +117,11 @@ export function NebulaParticles({ telemetryRef, space }: NebulaParticlesProps) {
     let lastNow = performance.now();
 
     const resize = () => {
-      const w = Math.max(1, Math.floor(canvas.clientWidth));
-      const h = Math.max(1, Math.floor(canvas.clientHeight));
+      const cw = canvas.clientWidth;
+      const ch = canvas.clientHeight;
+      if (cw < 2 || ch < 2) return;
+      const w = Math.max(1, Math.floor(cw));
+      const h = Math.max(1, Math.floor(ch));
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w;
         canvas.height = h;

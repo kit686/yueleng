@@ -7164,8 +7164,9 @@ textarea {
   color: rgba(255, 255, 255, 0.68);
 }
 
-/* #14: Foreground Track-Change Toast Dismiss Button */
-.liquid-track-toast.placement-stage.visible {
+/* #14 + v1.1.1: Stage & Background Corner Track-Change Toast Dismiss Button */
+.liquid-track-toast.placement-stage.visible,
+.liquid-track-toast.placement-corner.visible {
   pointer-events: auto;
   padding-right: 36px;
 }
@@ -7185,6 +7186,7 @@ textarea {
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  pointer-events: auto !important;
   transition: background 0.16s ease, color 0.16s ease, transform 0.16s ease;
 }
 

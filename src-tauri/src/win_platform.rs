@@ -5,7 +5,7 @@ mod imp {
     use super::*;
     use std::ffi::c_void;
     use std::mem::size_of;
-    use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
+    use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
     use windows::Win32::Graphics::Gdi::{
         EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HDC, HMONITOR, MONITORINFOEXW,
         MONITOR_DEFAULTTONEAREST,
@@ -16,12 +16,13 @@ mod imp {
         QUNS_RUNNING_D3D_FULL_SCREEN,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetClassNameW, GetForegroundWindow, GetSystemMetrics, GetWindow, GetWindowLongPtrW,
-        GetWindowRect, IsIconic, IsWindowVisible, SetWindowDisplayAffinity, SetWindowLongPtrW,
-        SetWindowPos, GWL_EXSTYLE, GWL_STYLE, GW_HWNDPREV, HWND_TOPMOST, SM_CXVIRTUALSCREEN,
-        SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-        SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WS_CAPTION,
-        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+        GetClassNameW, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindow,
+        GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindowVisible, SetWindowDisplayAffinity,
+        SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE, GW_HWNDPREV, HWND_TOPMOST,
+        SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+        WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
     };
 
     unsafe extern "system" fn monitor_enum_proc(
@@ -177,6 +178,48 @@ mod imp {
             }
             let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, flags);
         }
+    }
+
+    /// Dynamically toggles WS_EX_TRANSPARENT on the background edge-halo HWND so ONLY a tiny
+    /// close-button hit-rect on the corner track-change toast becomes clickable when hovered,
+    /// while preserving WS_EX_NOACTIVATE (never steals focus) and 100% click-through everywhere else.
+    pub fn set_halo_click_through(hwnd_raw: isize, click_through: bool) {
+        let hwnd = HWND(hwnd_raw as *mut c_void);
+        unsafe {
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let base = ex
+                | (WS_EX_LAYERED.0 as isize)
+                | (WS_EX_TOOLWINDOW.0 as isize)
+                | (WS_EX_NOACTIVATE.0 as isize)
+                | (WS_EX_TOPMOST.0 as isize);
+            let new_ex = if click_through {
+                base | (WS_EX_TRANSPARENT.0 as isize)
+            } else {
+                base & !(WS_EX_TRANSPARENT.0 as isize)
+            };
+            if new_ex != ex {
+                let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex);
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
+            }
+        }
+    }
+
+    pub fn cursor_in_rect(left: i32, top: i32, right: i32, bottom: i32) -> bool {
+        unsafe {
+            let mut pt = POINT::default();
+            if GetCursorPos(&mut pt).is_ok() {
+                return pt.x >= left && pt.x <= right && pt.y >= top && pt.y <= bottom;
+            }
+        }
+        false
     }
 
     /// Gently re-asserts HWND_TOPMOST when Windows taskbar (`Shell_TrayWnd`) rises above our
@@ -339,6 +382,10 @@ mod imp {
     }
 
     pub fn configure_halo_hwnd(_: isize, _: &str, _: bool, _: bool, _: bool) {}
+    pub fn set_halo_click_through(_: isize, _: bool) {}
+    pub fn cursor_in_rect(_: i32, _: i32, _: i32, _: i32) -> bool {
+        false
+    }
     pub fn reassert_halo_topmost(_: isize) {}
     pub fn open_external_url(_: &str) -> Result<(), String> {
         Err("当前平台不支持桌面外部链接启动".to_string())

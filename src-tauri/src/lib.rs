@@ -58,6 +58,10 @@ struct SharedAppState {
     /// None = automatic background logic, Some(true) = force show, Some(false) = force hide
     manual_halo_override: Mutex<Option<bool>>,
     halo_visible_now: AtomicBool,
+    /// Physical screen rect `(left, top, right, bottom)` of the background corner toast close button
+    halo_toast_hit_rect: Mutex<Option<(i32, i32, i32, i32)>>,
+    /// Tracks whether the desktop halo window is currently click-through
+    halo_click_through_now: AtomicBool,
     enriching_ids: Mutex<HashSet<String>>,
 }
 
@@ -461,10 +465,17 @@ fn sync_halo_window_visibility(app: &AppHandle, state: &SharedAppState, show: bo
                     );
                 }
                 let _ = halo_win.set_ignore_cursor_events(true);
+                state.halo_click_through_now.store(true, Ordering::Relaxed);
                 let _ = halo_win.show();
                 state.halo_visible_now.store(true, Ordering::Relaxed);
                 let _ = app.emit("lume://halo-visibility", true);
             } else {
+                *state.halo_toast_hit_rect.lock() = None;
+                if let Some(hwnd) = window_hwnd_raw(&halo_win) {
+                    win_platform::set_halo_click_through(hwnd, true);
+                }
+                let _ = halo_win.set_ignore_cursor_events(true);
+                state.halo_click_through_now.store(true, Ordering::Relaxed);
                 let _ = app.emit("lume://halo-visibility", false);
                 let _ = halo_win.hide();
                 state.halo_visible_now.store(false, Ordering::Relaxed);
@@ -1250,6 +1261,45 @@ fn enter_halo_now(app: AppHandle, state: State<'_, Arc<SharedAppState>>) -> bool
 }
 
 #[tauri::command]
+fn set_halo_toast_hit_rect(
+    app: AppHandle,
+    state: State<'_, Arc<SharedAppState>>,
+    left: Option<f64>,
+    top: Option<f64>,
+    right: Option<f64>,
+    bottom: Option<f64>,
+) {
+    #[cfg(desktop)]
+    {
+        if let (Some(l), Some(t), Some(r), Some(b)) = (left, top, right, bottom) {
+            if let Some(halo_win) = app.get_webview_window("halo") {
+                let scale = halo_win.scale_factor().unwrap_or(1.0);
+                let pos = halo_win.outer_position().map(|p| (p.x, p.y)).unwrap_or((0, 0));
+                let phys_l = pos.0 + (l * scale).floor() as i32;
+                let phys_t = pos.1 + (t * scale).floor() as i32;
+                let phys_r = pos.0 + (r * scale).ceil() as i32;
+                let phys_b = pos.1 + (b * scale).ceil() as i32;
+                *state.halo_toast_hit_rect.lock() = Some((phys_l, phys_t, phys_r, phys_b));
+                return;
+            }
+        }
+        *state.halo_toast_hit_rect.lock() = None;
+        if !state.halo_click_through_now.swap(true, Ordering::Relaxed) {
+            if let Some(halo_win) = app.get_webview_window("halo") {
+                if let Some(hwnd) = window_hwnd_raw(&halo_win) {
+                    win_platform::set_halo_click_through(hwnd, true);
+                }
+                let _ = halo_win.set_ignore_cursor_events(true);
+            }
+        }
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, state, left, top, right, bottom);
+    }
+}
+
+#[tauri::command]
 fn hide_to_tray(app: AppHandle) {
     #[cfg(desktop)]
     if let Some(main_win) = app.get_webview_window("main") {
@@ -1379,6 +1429,8 @@ pub fn run() {
                 lan_sync: Mutex::new(None),
                 manual_halo_override: Mutex::new(None),
                 halo_visible_now: AtomicBool::new(false),
+                halo_toast_hit_rect: Mutex::new(None),
+                halo_click_through_now: AtomicBool::new(true),
                 enriching_ids: Mutex::new(HashSet::new()),
             });
 
@@ -1734,6 +1786,23 @@ pub fn run() {
                                 }
                             }
                             if st_loop.halo_visible_now.load(Ordering::Relaxed) {
+                                // Dynamic hit-test for background corner toast close button:
+                                // keeps 99.9% of the screen 100% click-through while letting the user
+                                // hover & click the top-right × button immediately without stealing focus.
+                                let want_click_through = match *st_loop.halo_toast_hit_rect.lock() {
+                                    Some((l, t, r, b)) => !win_platform::cursor_in_rect(l, t, r, b),
+                                    None => true,
+                                };
+                                let prev_ct = st_loop.halo_click_through_now.load(Ordering::Relaxed);
+                                if want_click_through != prev_ct {
+                                    if let Some(halo_win) = app_loop.get_webview_window("halo") {
+                                        if let Some(hwnd) = window_hwnd_raw(&halo_win) {
+                                            win_platform::set_halo_click_through(hwnd, want_click_through);
+                                        }
+                                        let _ = halo_win.set_ignore_cursor_events(want_click_through);
+                                        st_loop.halo_click_through_now.store(want_click_through, Ordering::Relaxed);
+                                    }
+                                }
                                 let _ = app_loop.emit_to("halo", "lume://telemetry", &telemetry);
                             }
                         }
@@ -1813,6 +1882,7 @@ pub fn run() {
             update_halo_config,
             toggle_halo_manual,
             enter_halo_now,
+            set_halo_toast_hit_rect,
             hide_to_tray,
             show_main_window,
             get_sync_status,

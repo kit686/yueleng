@@ -477,6 +477,18 @@ export const api = {
     return invoke<boolean>("enter_halo_now");
   },
 
+  async setHaloToastHitRect(
+    rect: { left: number; top: number; right: number; bottom: number } | null,
+  ): Promise<void> {
+    if (!isTauriRuntime()) return;
+    await invoke("set_halo_toast_hit_rect", {
+      left: rect ? rect.left : null,
+      top: rect ? rect.top : null,
+      right: rect ? rect.right : null,
+      bottom: rect ? rect.bottom : null,
+    });
+  },
+
   async hideToTray(): Promise<void> {
     if (!isTauriRuntime()) return;
     await invoke("hide_to_tray");
@@ -487,9 +499,55 @@ export const api = {
     await getCurrentWindow().minimize();
   },
 
-  async toggleMaximizeWindow(): Promise<void> {
-    if (!isTauriRuntime()) return;
-    await getCurrentWindow().toggleMaximize();
+  async isWindowMaximized(): Promise<boolean> {
+    if (!isTauriRuntime()) {
+      return Boolean(document.fullscreenElement);
+    }
+    try {
+      return await getCurrentWindow().isMaximized();
+    } catch {
+      return false;
+    }
+  },
+
+  async toggleMaximizeWindow(): Promise<boolean> {
+    if (!isTauriRuntime()) {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen().catch(() => {});
+        return false;
+      }
+      await document.documentElement.requestFullscreen?.().catch(() => {});
+      return Boolean(document.fullscreenElement);
+    }
+    const win = getCurrentWindow();
+    await win.toggleMaximize();
+    try {
+      return await win.isMaximized();
+    } catch {
+      return false;
+    }
+  },
+
+  onWindowResized(cb: (maximized: boolean) => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) {
+      const onFs = () => cb(Boolean(document.fullscreenElement));
+      document.addEventListener("fullscreenchange", onFs);
+      return Promise.resolve(() => document.removeEventListener("fullscreenchange", onFs));
+    }
+    try {
+      const win = getCurrentWindow();
+      return win
+        .onResized(async () => {
+          try {
+            cb(await win.isMaximized());
+          } catch {
+            // ignore
+          }
+        })
+        .catch(() => () => {});
+    } catch {
+      return Promise.resolve(() => {});
+    }
   },
 
   async closeWindow(): Promise<void> {

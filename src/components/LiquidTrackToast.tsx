@@ -1,3 +1,4 @@
+import type { CSSProperties, Ref } from "react";
 import { X } from "lucide-react";
 import type { TrackToastEvent } from "../types/lume";
 
@@ -7,8 +8,10 @@ interface LiquidTrackToastProps {
   toastKey: number;
   /** "corner" for background edge-halo desktop corner, "stage" for foreground floating capsule */
   placement?: "corner" | "stage";
-  /** Optional dismiss handler for foreground stage toast (never rendered on click-through corner halo) */
+  /** Optional dismiss handler (renders top-right × button for both stage and corner toasts) */
   onDismiss?: () => void;
+  /** Optional ref to the close button so the background halo overlay can publish its exact hit-test rect */
+  closeBtnRef?: Ref<HTMLButtonElement>;
 }
 
 /**
@@ -22,6 +25,7 @@ export function LiquidTrackToast({
   toastKey,
   placement = "corner",
   onDismiss,
+  closeBtnRef,
 }: LiquidTrackToastProps) {
   if (!toast) return null;
 
@@ -33,12 +37,13 @@ export function LiquidTrackToast({
         {
           "--toast-accent": toast.accent_hex,
           "--toast-secondary": toast.secondary_hex,
-        } as React.CSSProperties
+        } as CSSProperties
       }
       aria-live="polite"
     >
-      {placement === "stage" && onDismiss && (
+      {onDismiss && (
         <button
+          ref={closeBtnRef}
           type="button"
           className="ltt-close-btn"
           onClick={(e) => {

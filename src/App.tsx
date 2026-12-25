@@ -8,6 +8,7 @@ import {
   FolderPlus,
   Library,
   Maximize2,
+  Minimize2,
   Minus,
   PenLine,
   QrCode,
@@ -108,6 +109,7 @@ export function App() {
 
   const [visualSpace, setVisualSpace] = useState<VisualSpaceId>(loadSavedSpace);
   const [zenMode, setZenMode] = useState(false);
+  const [isWindowMaximized, setIsWindowMaximized] = useState(false);
   const [activeDrawer, setActiveDrawer] = useState<DrawerKind>("none");
   const [showLyrics, setShowLyrics] = useState<boolean>(loadSavedShowLyrics);
   const [vinylScrubPct, setVinylScrubPct] = useState<number | null>(null);
@@ -288,6 +290,37 @@ export function App() {
     root.style.setProperty("--secondary-rgb", sec);
   }, []);
 
+  const mergeTracksLocally = useCallback((incoming: Track[]) => {
+    if (incoming.length === 0) return;
+    setTracks((prev) => {
+      const byId = new Map<string, Track>();
+      for (const t of prev) byId.set(t.id, t);
+      for (const t of incoming) byId.set(t.id, t);
+      const next = prev.map((t) => byId.get(t.id) ?? t);
+      const existingIds = new Set(prev.map((t) => t.id));
+      for (const t of incoming) {
+        if (!existingIds.has(t.id)) {
+          existingIds.add(t.id);
+          next.push(t);
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  const syncLibraryFromBackend = useCallback(async () => {
+    try {
+      const snap = await api.getLibrary();
+      setTracks(snap.tracks);
+      setPlaylists(snap.playlists);
+      setWatchedFolders(snap.watched_folders);
+      setHaloConfig(snap.halo_config);
+      return snap;
+    } catch {
+      return null;
+    }
+  }, []);
+
   const safePlayTrack = useCallback(
     async (trackId: string, queue?: string[]) => {
       try {
@@ -317,7 +350,7 @@ export function App() {
     };
 
     (async () => {
-      const [lib, pals, pb, mons, devs, sync, plat] = await Promise.all([
+      const [lib, pals, pb, mons, devs, sync, plat, winMax] = await Promise.all([
         api.getLibrary(),
         api.getPalettes(),
         api.getPlaybackState(),
@@ -325,10 +358,12 @@ export function App() {
         api.getAudioDevices(),
         api.getSyncStatus(),
         api.getPlatformInfo(),
+        api.isWindowMaximized(),
       ]);
       if (disposed) return;
 
       setPlatform(plat);
+      setIsWindowMaximized(winMax);
       setTracks(lib.tracks);
       setPlaylists(lib.playlists);
       setWatchedFolders(lib.watched_folders);
@@ -424,6 +459,12 @@ export function App() {
       );
 
       await register(
+        api.onWindowResized((maximized) => {
+          setIsWindowMaximized(maximized);
+        }),
+      );
+
+      await register(
         api.onTrackToast((ev) => {
           if (!haloConfigRef.current.show_track_toast) return;
           setStageToast(ev);
@@ -479,8 +520,12 @@ export function App() {
             try {
               const matched = await api.importPaths(audioPaths.length > 0 ? audioPaths : paths);
               if (matched.length > 0) {
+                mergeTracksLocally(matched);
+                setActiveDrawer("none");
+                setStudioTarget(null);
                 showNotice(`已载入 ${matched.length} 首曲目`, 2600);
                 await safePlayTrack(matched[0].id);
+                void syncLibraryFromBackend();
               } else {
                 showNotice("未发现支持的音频格式（支持 MP3 / FLAC / WAV / M4A / OGG）", 3200);
               }
@@ -499,7 +544,14 @@ export function App() {
       if (stageToastTimerRef.current) window.clearTimeout(stageToastTimerRef.current);
       if (stageHudTimerRef.current) window.clearTimeout(stageHudTimerRef.current);
     };
-  }, [applyCssColors, safePlayTrack, showNotice]);
+  }, [applyCssColors, mergeTracksLocally, safePlayTrack, showNotice, syncLibraryFromBackend]);
+
+  // Self-heal tracks list if playback switches to a newly imported/synced track before the library event lands
+  useEffect(() => {
+    if (!playback.current_track_id) return;
+    if (tracks.some((t) => t.id === playback.current_track_id)) return;
+    void syncLibraryFromBackend();
+  }, [playback.current_track_id, tracks, syncLibraryFromBackend]);
 
   // Silent China-friendly update check 4 seconds after launch
   useEffect(() => {
@@ -668,8 +720,12 @@ export function App() {
     try {
       const matched = await api.pickAndImportFiles(platform.is_mobile);
       if (matched.length > 0) {
+        mergeTracksLocally(matched);
+        setActiveDrawer("none");
+        setStudioTarget(null);
         showNotice(`已载入 ${matched.length} 首曲目`, 2400);
         await safePlayTrack(matched[0].id);
+        void syncLibraryFromBackend();
       } else {
         setImportingNotice(null);
       }
@@ -683,10 +739,13 @@ export function App() {
     try {
       const matched = await api.scanAndroidMusic();
       if (matched.length > 0) {
+        mergeTracksLocally(matched);
         showNotice(`已扫描载入 ${matched.length} 首手机曲目`, 2800);
         if (!playback.current_track_id) {
+          setActiveDrawer("none");
           await safePlayTrack(matched[0].id);
         }
+        void syncLibraryFromBackend();
       } else {
         showNotice("常见音乐目录暂未发现音频，可点「导入音频」手动选择", 3400);
       }
@@ -703,6 +762,7 @@ export function App() {
     try {
       const res = await api.pullFromLanPeer(peerUrl);
       setPullResult(res);
+      void syncLibraryFromBackend();
       if (res.failed > 0) {
         showNotice(
           `同步完成：新增 ${res.imported} 首，已存在 ${res.skipped} 首，${res.failed} 首待重试`,
@@ -741,10 +801,13 @@ export function App() {
     setImportingNotice("正在扫描文件夹并建立声学情绪画像…");
     const matched = await api.pickAndImportFolder();
     if (matched.length > 0) {
+      mergeTracksLocally(matched);
       showNotice(`已扫描入库 ${matched.length} 首曲目`, 2600);
       if (!playback.current_track_id) {
+        setActiveDrawer("none");
         await safePlayTrack(matched[0].id);
       }
+      void syncLibraryFromBackend();
     } else {
       setImportingNotice(null);
     }
@@ -1050,8 +1113,17 @@ export function App() {
               <button className="win-ctrl-btn" onClick={() => api.minimizeWindow()} title="最小化（播放中自动点亮沉浸光圈）">
                 <Minus size={14} strokeWidth={1.65} />
               </button>
-              <button className="win-ctrl-btn" onClick={() => api.toggleMaximizeWindow()} title="全屏画廊 / 还原">
-                <Maximize2 size={12.5} strokeWidth={1.65} />
+              <button
+                className="win-ctrl-btn"
+                onClick={() => api.toggleMaximizeWindow().then(setIsWindowMaximized)}
+                title={isWindowMaximized ? "还原窗口" : "全屏画廊"}
+                aria-label={isWindowMaximized ? "还原窗口" : "全屏画廊"}
+              >
+                {isWindowMaximized ? (
+                  <Minimize2 size={12.5} strokeWidth={1.65} />
+                ) : (
+                  <Maximize2 size={12.5} strokeWidth={1.65} />
+                )}
               </button>
               <button className="win-ctrl-btn danger" onClick={() => api.hideToTray()} title="收起至托盘继续后台播放">
                 <X size={14} strokeWidth={1.65} />
@@ -1139,6 +1211,7 @@ export function App() {
             {showLyrics && currentTrack.lyrics.length > 0 && (
               <div className="monolith-cinema-wrap zen-lyrics-cinema">
                 <LyricsStage
+                  key={currentTrack.id}
                   lyrics={currentTrack.lyrics}
                   positionMs={positionMs}
                   offsetMs={currentTrack.lyric_offset_ms ?? 0}
@@ -1315,6 +1388,7 @@ export function App() {
             {showLyrics ? (
               <div className="monolith-cinema-wrap">
                 <LyricsStage
+                  key={currentTrack.id}
                   lyrics={currentTrack.lyrics}
                   positionMs={positionMs}
                   offsetMs={currentTrack.lyric_offset_ms ?? 0}

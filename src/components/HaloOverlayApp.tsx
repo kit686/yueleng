@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { INITIAL_COLORS } from "../lib/palettes";
 import { api, DEFAULT_HALO_CONFIG } from "../lib/tauri-bridge";
 import { EDGE_HALO_FRAG, EDGE_HALO_VERT } from "../shaders/edgeHalo";
@@ -51,6 +51,51 @@ export function HaloOverlayApp() {
   const [toastVisible, setToastVisible] = useState(false);
   const [toastKey, setToastKey] = useState(0);
   const toastTimerRef = useRef<number | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const dismissToast = useCallback(() => {
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToastVisible(false);
+    api.setHaloToastHitRect(null).catch(() => {});
+  }, []);
+
+  // Publish exact close-button hit-rect to Rust so ONLY the top-right × button accepts clicks
+  // while keeping the rest of the desktop overlay 100% click-through.
+  useEffect(() => {
+    if (!toastVisible || !toast) {
+      api.setHaloToastHitRect(null).catch(() => {});
+      return;
+    }
+
+    const syncHitRect = () => {
+      const btn = closeBtnRef.current;
+      if (!btn) return;
+      const r = btn.getBoundingClientRect();
+      if (r.width < 4 || r.height < 4) return;
+      const pad = 8;
+      api
+        .setHaloToastHitRect({
+          left: r.left - pad,
+          top: r.top - pad,
+          right: r.right + pad,
+          bottom: r.bottom + pad,
+        })
+        .catch(() => {});
+    };
+
+    const rafId = requestAnimationFrame(syncHitRect);
+    const settleTimer = window.setTimeout(syncHitRect, 260);
+    window.addEventListener("resize", syncHitRect);
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.clearTimeout(settleTimer);
+      window.removeEventListener("resize", syncHitRect);
+      api.setHaloToastHitRect(null).catch(() => {});
+    };
+  }, [toastVisible, toastKey, toast]);
 
   useEffect(() => {
     let disposed = false;
@@ -275,6 +320,8 @@ export function HaloOverlayApp() {
         visible={toastVisible}
         toastKey={toastKey}
         placement="corner"
+        onDismiss={dismissToast}
+        closeBtnRef={closeBtnRef}
       />
     </>
   );
